@@ -73,6 +73,7 @@ public:
     QmlAVPixelFormat pixelFormat() const { return avFrame()->format; }
     QmlAVPixelFormat swPixelFormat() const;
     QmlAVColorSpace colorSpace() const;
+    QmlAVVideoDecoder *videoDecoder() const { return decoder<QmlAVVideoDecoder>(); }
 
     operator QVideoFrame() const;
 };

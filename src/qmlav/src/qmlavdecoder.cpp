@@ -8,6 +8,7 @@ extern "C" {
 #include <libavformat/avformat.h>
 #include <libavcodec/avcodec.h>
 #include <libavutil/hwcontext.h>
+#include <libswscale/swscale.h>
 }
 
 // Backlog limit before keyframe-aware overflow handling.
@@ -315,9 +316,99 @@ QmlAVVideoDecoder::QmlAVVideoDecoder(QmlAVMediaContextHolder *context)
 
 QmlAVVideoDecoder::~QmlAVVideoDecoder()
 {
+    {
+        std::lock_guard<std::mutex> lock(m_swsMutex);
+        if (m_swsCtx) {
+            sws_freeContext(m_swsCtx);
+            m_swsCtx = nullptr;
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(m_hwFmtMutex);
+        av_buffer_unref(&m_cachedHwFramesRef);
+        m_cachedSwPixelFormat = AV_PIX_FMT_NONE;
+    }
     if (m_avCodecCtx) {
         av_buffer_unref(&m_avCodecCtx->hw_device_ctx);
     }
+}
+
+AVFramePtr QmlAVVideoDecoder::swsScale(const AVFramePtr &srcFrame, AVPixelFormat dstFormat)
+{
+    AVFramePtr avFrameSws;
+    if (!srcFrame) {
+        return avFrameSws;
+    }
+
+    AVPixelFormat srcAVFormat = QmlAVPixelFormat(srcFrame->format); // Normalize
+
+    std::lock_guard<std::mutex> lock(m_swsMutex);
+    m_swsCtx = sws_getCachedContext(m_swsCtx,
+                                    srcFrame->width, srcFrame->height,
+                                    srcAVFormat,
+                                    srcFrame->width, srcFrame->height,
+                                    dstFormat,
+                                    SWS_FAST_BILINEAR,
+                                    nullptr, nullptr, nullptr);
+
+    if (m_swsCtx) {
+        avFrameSws->width = srcFrame->width;
+        avFrameSws->height = srcFrame->height;
+        avFrameSws->format = dstFormat;
+        av_frame_get_buffer(avFrameSws, FFMPEG_ALIGNMENT);
+
+        sws_scale(m_swsCtx, srcFrame->data, srcFrame->linesize, 0, srcFrame->height, avFrameSws->data, avFrameSws->linesize);
+    }
+
+    return avFrameSws;
+}
+
+AVPixelFormat QmlAVVideoDecoder::resolveSwPixelFormat(AVBufferRef *hwFramesCtxRef)
+{
+    if (!hwFramesCtxRef || !hwFramesCtxRef->data) {
+        return AV_PIX_FMT_NONE;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(m_hwFmtMutex);
+        if (m_cachedHwFramesRef && m_cachedHwFramesRef->data == hwFramesCtxRef->data) {
+            return m_cachedSwPixelFormat;
+        }
+    }
+
+    AVHWFramesContext *hwFramesCtx = reinterpret_cast<AVHWFramesContext *>(hwFramesCtxRef->data);
+    QmlAVPixelFormat swFmt(hwFramesCtx->sw_format);
+    AVPixelFormat resolved = swFmt;
+
+    if (!swFmt.isQtNative()) {
+        // For tiled/proprietary HW formats (e.g. rpi4_8 / SAND128 on Raspberry Pi 5 DRM HEVC),
+        // query libavutil for supported direct transfer target formats (e.g. yuv420p, nv12).
+        AVPixelFormat *formats = nullptr;
+        if (av_hwframe_transfer_get_formats(hwFramesCtxRef,
+                                            AV_HWFRAME_TRANSFER_DIRECTION_FROM,
+                                            &formats, 0) == 0 && formats) {
+            AVPixelFormat chosen = AV_PIX_FMT_NONE;
+            for (int i = 0; formats[i] != AV_PIX_FMT_NONE; ++i) {
+                if (QmlAVPixelFormat(formats[i]).isQtNative()) {
+                    chosen = formats[i];
+                    break;
+                }
+            }
+            if (chosen == AV_PIX_FMT_NONE && formats[0] != AV_PIX_FMT_NONE) {
+                chosen = formats[0];
+            }
+            av_free(formats);
+            if (chosen != AV_PIX_FMT_NONE) {
+                resolved = chosen;
+            }
+        }
+    }
+
+    std::lock_guard<std::mutex> lock(m_hwFmtMutex);
+    av_buffer_unref(&m_cachedHwFramesRef);
+    m_cachedHwFramesRef = av_buffer_ref(hwFramesCtxRef);
+    m_cachedSwPixelFormat = resolved;
+    return resolved;
 }
 
 bool QmlAVVideoDecoder::isHWAccelerated() const

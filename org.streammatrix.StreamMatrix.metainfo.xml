@@ -37,6 +37,11 @@
   </provides>
 
   <releases>
+    <release version="2.2.2" date="2026-12-04">
+      <description>
+        <p>Enabled full-screen single-camera expansion across all display matrix layouts (including 1xN/Nx1 and non-square grids), fixed pixel format/demuxer/focus edge cases, and added SwsContext, HW format caching, and background presentation optimizations.</p>
+      </description>
+    </release>
     <release version="2.2.1" date="2026-11-21">
       <description>
         <p>Migrated Windows MSYS2 builds to UCRT64 and updated Debian/Snap packaging metadata to stream-matrix.</p>

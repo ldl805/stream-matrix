@@ -112,6 +112,7 @@ void QmlAVPlayer::cleanup()
         m_pendingVideoFrames.clear();
     }
     m_videoFrameQueued.store(false, std::memory_order_release);
+    m_sawVideoFrameSinceMetrics.store(false, std::memory_order_relaxed);
     m_supersededVideoFrames.store(0, std::memory_order_relaxed);
 
     if (m_videoSurface && m_videoSurface->isActive()) {
@@ -154,6 +155,10 @@ void QmlAVPlayer::onFrameDecoded(const std::shared_ptr<QmlAVFrame> frame)
     }
 
     if (frame->type() == QmlAVFrame::TypeVideo) {
+        m_sawVideoFrameSinceMetrics.store(true, std::memory_order_relaxed);
+        if (!m_presentationEnabledAtom.load(std::memory_order_acquire)) {
+            return;
+        }
         bool schedule = false;
         {
             std::lock_guard<std::mutex> lock(m_pendingVideoFrameMutex);
@@ -188,7 +193,7 @@ void QmlAVPlayer::presentPendingVideoFrame()
 
     {
         std::lock_guard<std::mutex> lock(m_pendingVideoFrameMutex);
-        if (m_playbackState != QMediaPlayer::PlayingState) {
+        if (m_playbackState != QMediaPlayer::PlayingState || !m_presentationEnabled) {
             m_pendingVideoFrames.clear();
             m_videoFrameQueued.store(false, std::memory_order_release);
             return;
@@ -425,6 +430,27 @@ void QmlAVPlayer::setVolume(QmlAVPropertyType<double> volume)
     emit volumeChanged(volume);
 }
 
+void QmlAVPlayer::setPresentationEnabled(QmlAVPropertyType<bool> enabled)
+{
+    if (m_presentationEnabled == enabled) {
+        return;
+    }
+
+    m_presentationEnabled = enabled;
+    m_presentationEnabledAtom.store(enabled, std::memory_order_release);
+
+    if (!enabled) {
+        m_framePaceTimer.stop();
+        {
+            std::lock_guard<std::mutex> lock(m_pendingVideoFrameMutex);
+            m_pendingVideoFrames.clear();
+        }
+        m_videoFrameQueued.store(false, std::memory_order_release);
+    }
+
+    emit presentationEnabledChanged(enabled);
+}
+
 bool QmlAVPlayer::load()
 {
     if (!m_demuxer && m_source.isValid()) {
@@ -539,6 +565,10 @@ void QmlAVPlayer::reset()
 
 void QmlAVPlayer::updateMetrics()
 {
+    if (m_sawVideoFrameSinceMetrics.exchange(false, std::memory_order_relaxed)) {
+        m_timeSinceLastVideoFrame.restart();
+    }
+
     // Stalled video feed watchdog: if video is active and no video frame was presented for > 15s,
     // immediately tear down the socket first so the camera/HomeBase can clean up before backoff expires.
     if (m_playbackState == QMediaPlayer::PlayingState && m_hasVideo && m_autoReconnect && !m_reconnecting) {

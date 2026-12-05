@@ -1,6 +1,8 @@
 #ifndef QMLAVDECODER_H
 #define QMLAVDECODER_H
 
+#include <mutex>
+
 extern "C" {
 #include <libavutil/time.h>
 }
@@ -12,6 +14,7 @@ extern "C" {
 #include "qmlavresampler.h"
 
 struct AVCodecContext;
+struct SwsContext;
 
 class QmlAVMediaContextHolder;
 class QmlAVOptions;
@@ -135,6 +138,8 @@ public:
 
     std::shared_ptr<QmlAVHWOutput> hwOutput() const { return m_hwOutput; }
     bool isHWAccelerated() const;
+    AVFramePtr swsScale(const AVFramePtr &srcFrame, AVPixelFormat dstFormat);
+    AVPixelFormat resolveSwPixelFormat(AVBufferRef *hwFramesCtxRef);
 
 protected:
     bool initVideoDecoder(const QmlAVOptions &avOptions) override;
@@ -143,6 +148,11 @@ protected:
 
 private:
     std::shared_ptr<QmlAVHWOutput> m_hwOutput;
+    std::mutex m_swsMutex;
+    SwsContext *m_swsCtx = nullptr;
+    std::mutex m_hwFmtMutex;
+    AVBufferRef *m_cachedHwFramesRef = nullptr;
+    AVPixelFormat m_cachedSwPixelFormat = AV_PIX_FMT_NONE;
 };
 
 class QmlAVAudioDecoder final : public QmlAVDecoder

@@ -34,6 +34,7 @@ class QmlAVPlayer : public QObject, public QQmlParserStatus
     QMLAV_PROPERTY_READONLY(QVariant, bufferProgress, bufferProgressChanged) = 1.0;
     QMLAV_PROPERTY_DECL(bool, muted, setMuted, mutedChanged) = false;
     QMLAV_PROPERTY_DECL(double, volume, setVolume, volumeChanged) = 0.0;
+    QMLAV_PROPERTY_DECL(bool, presentationEnabled, setPresentationEnabled, presentationEnabledChanged) = true;
     QMLAV_PROPERTY_READONLY(bool, hasVideo, hasVideoChanged) = false;
     QMLAV_PROPERTY_READONLY(bool, hasAudio, hasAudioChanged) = false;
 
@@ -116,6 +117,8 @@ private:
     std::mutex m_pendingVideoFrameMutex;
     std::deque<std::shared_ptr<QmlAVVideoFrame>> m_pendingVideoFrames;
     std::atomic<bool> m_videoFrameQueued{false};
+    std::atomic<bool> m_presentationEnabledAtom{true};
+    std::atomic<bool> m_sawVideoFrameSinceMetrics{false};
     std::atomic<int> m_supersededVideoFrames{0};
 
     QElapsedTimer m_fpsTimer;

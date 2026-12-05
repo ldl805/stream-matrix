@@ -65,7 +65,7 @@ void QmlAVDemuxer::load(const QUrl &url, const QmlAVOptions &avOptions)
     int ret = AVERROR_UNKNOWN;
     QString source(url.toString());
 
-    if (m_context->avFormatCtx->iformat) {
+    if (!m_context->avFormatCtx || m_context->avFormatCtx->iformat) {
         return;
     }
 
@@ -322,6 +322,8 @@ int64_t QmlAVDemuxer::bitrate() const
         int64_t elapsedUs = nowUs - m_lastBitrateCheckUs;
         if (bytes > 0) {
             m_measuredBitrate = (bytes * 8 * 1000000LL) / elapsedUs;
+        } else if (elapsedUs >= 1000000LL) {
+            m_measuredBitrate = 0;
         }
     }
     m_lastBitrateCheckUs = nowUs;

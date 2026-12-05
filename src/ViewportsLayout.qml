@@ -24,7 +24,9 @@ FocusScope {
     QtObject {
         id: d
 
-        property real layoutRatio: (model.aspectRatio.width * model.size.width) / (model.aspectRatio.height * model.size.height);
+        property real layoutRatio: (model.size.width > 0 && model.size.height > 0 && model.aspectRatio.width > 0 && model.aspectRatio.height > 0)
+                                   ? (model.aspectRatio.width * model.size.width) / (model.aspectRatio.height * model.size.height)
+                                   : (16 / 9);
         property int fullScreenIndex: -1
         property int focusIndex: -1
         property int activeFocusIndex: -1
@@ -187,6 +189,7 @@ FocusScope {
                     property int cursorColumnOffset: 0
                     property int cursorRowOffset: 0
                     property bool fullScreen: false
+                    readonly property bool expandable: root.size.width > 1 || root.size.height > 1
                     
                     // Zoom properties
                     property real zoomScale: 1.0
@@ -218,12 +221,12 @@ FocusScope {
 
                             PropertyChanges {
                                 target: viewport
-                                // HACK: Introduce dependency on container size in order to
-                                // trigger recalculation of viewport position when GridLayout size changes.
-                                x: container.width ? -container.mapToItem(layout, 0, 0).x : 0
-                                y: container.height ? -container.mapToItem(layout, 0, 0).y : 0
-                                width: layout.width
-                                height: layout.height
+                                // HACK: Depend on layout/container geometry and root size so
+                                // mapToItem(root, 0, 0) recalculates whenever the grid shifts or resizes.
+                                x: (container.width && root.width && !isNaN(layout.x + container.x)) ? -container.mapToItem(root, 0, 0).x : 0
+                                y: (container.height && root.height && !isNaN(layout.y + container.y)) ? -container.mapToItem(root, 0, 0).y : 0
+                                width: root.width
+                                height: root.height
                             }
                             PropertyChanges {
                                 target: viewport.parent
@@ -283,7 +286,7 @@ FocusScope {
                         var handled = false;
                         if (event.text.toUpperCase() === fullScreenKey ||
                             event.text.toUpperCase() === qsTr(fullScreenKey)) {
-                            fullScreen = (root.size.width > 1 && root.size.height > 1) ? !fullScreen : false;
+                            fullScreen = expandable ? !fullScreen : false;
                             d.selectionReset();
                             handled = true;
                         }
@@ -450,7 +453,7 @@ FocusScope {
                         }
                         onPressAndHold: d2.setCurrentIndex("pressAndHoldIndex", true)
                         onDoubleClicked: {
-                            viewport.fullScreen = (root.size.width > 1 && root.size.height > 1) ? !viewport.fullScreen : false;
+                            viewport.fullScreen = viewport.expandable ? !viewport.fullScreen : false;
                             d.selectionReset();
                         }
 
@@ -460,9 +463,9 @@ FocusScope {
                         // Handle mousewheel zoom when in fullscreen (requires CTRL modifier)
                         onWheel: {
                             if (wheel.modifiers & Qt.ControlModifier) {
-                                if (!viewport.fullScreen && root.size.width > 1 && root.size.height > 1) {
-                                    viewport.fullScreen = true;
+                                if (!viewport.fullScreen && viewport.expandable) {
                                     viewport.forceActiveFocus();
+                                    viewport.fullScreen = true;
                                     d.selectionReset();
                                 }
 
@@ -530,6 +533,7 @@ FocusScope {
                             showDiagnostics: viewSettings.showDiagnostics
                             source: d2.activeSource
                             volume: Math.max(viewport.volume, root.fullScreenIndex === index && viewportSettings.unmuteWhenFullScreen)
+                            presentationEnabled: root.fullScreenIndex < 0 || root.fullScreenIndex === model.index
                             avOptions: viewport.avFormatOptions
                             loops: MediaPlayer.Infinite
                             

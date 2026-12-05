@@ -23,6 +23,7 @@ FocusScope {
 
     property int state: SideBar.Compact
     property int currentViewportIndex: Utils.currentLayout().focusIndex
+    property var itemsStateCache: ({})
 
     // Constants
     readonly property real compactWidth: 48
@@ -42,11 +43,32 @@ FocusScope {
         }
     }
     Component.onCompleted: {
+        try {
+            if (!sideBarSettings.itemsState.isEmpty()) {
+                itemsStateCache = JSON.parse(sideBarSettings.itemsState);
+            }
+        } catch(err) {
+            Utils.log_error(qsTr("Error reading configuration!"));
+        }
+
         state = sideBarSettings.compact ? SideBar.Compact : SideBar.Expanded;
 
         rootSideBar.stateChanged.connect(() => {
             sideBarSettings.compact = (state !== SideBar.Expanded);
         });
+    }
+
+    function isItemCollapsed(name) {
+        return !name.isEmpty() && itemsStateCache[name] && itemsStateCache[name].collapsed !== undefined
+               ? itemsStateCache[name].collapsed
+               : true;
+    }
+
+    function setItemCollapsed(name, collapsed) {
+        if (!name.isEmpty()) {
+            itemsStateCache[name] = { collapsed: collapsed };
+            sideBarSettings.itemsState = JSON.stringify(itemsStateCache);
+        }
     }
 
     Settings {

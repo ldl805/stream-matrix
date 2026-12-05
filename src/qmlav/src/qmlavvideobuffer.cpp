@@ -1,25 +1,16 @@
 #include "qmlavvideobuffer.h"
+#include "qmlavdecoder.h"
 #include "qmlavformat.h"
 
 extern "C" {
 #include <libavutil/imgutils.h>
-#include <libswscale/swscale.h>
 }
 
 QmlAVVideoBuffer::QmlAVVideoBuffer(const QmlAVVideoFrame &videoFrame, QAbstractVideoBuffer::HandleType type)
     : QAbstractPlanarVideoBuffer(type)
     , m_videoFrame(videoFrame)
     , m_mapMode(NotMapped)
-    , m_swsCtx(nullptr)
 {
-}
-
-QmlAVVideoBuffer::~QmlAVVideoBuffer()
-{
-    if (m_swsCtx) {
-        sws_freeContext(m_swsCtx);
-        m_swsCtx = nullptr;
-    }
 }
 
 int QmlAVVideoBuffer::map(QAbstractVideoBuffer::MapMode mode, int *numBytes, int bytesPerLine[], uchar *data[])
@@ -91,27 +82,11 @@ bool QmlAVVideoBuffer::planeSizes(int size[]) const
 
 AVFramePtr QmlAVVideoBuffer::swsScale(const QmlAVPixelFormat &dstFormat)
 {
-    AVFramePtr avFrameSws;
-    AVPixelFormat srcAVFormat = QmlAVPixelFormat(m_videoFrame.avFrame()->format); // Normalize
-
-    m_swsCtx = sws_getCachedContext(m_swsCtx,
-                                    m_videoFrame.avFrame()->width, m_videoFrame.avFrame()->height,
-                                    srcAVFormat,
-                                    m_videoFrame.avFrame()->width, m_videoFrame.avFrame()->height,
-                                    dstFormat,
-                                    SWS_FAST_BILINEAR,
-                                    nullptr, nullptr, nullptr);
-
-    if (m_swsCtx) {
-        avFrameSws->width = m_videoFrame.avFrame()->width;
-        avFrameSws->height = m_videoFrame.avFrame()->height;
-        avFrameSws->format = dstFormat;
-        av_frame_get_buffer(avFrameSws, FFMPEG_ALIGNMENT);
-
-        sws_scale(m_swsCtx, m_videoFrame.avFrame()->data, m_videoFrame.avFrame()->linesize, 0, m_videoFrame.avFrame()->height, avFrameSws->data, avFrameSws->linesize);
+    if (auto *vd = m_videoFrame.videoDecoder()) {
+        return vd->swsScale(m_videoFrame.avFrame(), dstFormat);
     }
 
-    return avFrameSws;
+    return {};
 }
 
 QmlAVVideoBuffer_CPU::QmlAVVideoBuffer_CPU(const QmlAVVideoFrame &videoFrame)
@@ -129,7 +104,7 @@ QmlAVVideoBuffer::MapData QmlAVVideoBuffer_CPU::map(QAbstractVideoBuffer::MapMod
 
         if (srcFormat != dstFormat) {
             AVFramePtr avFrameSws = swsScale(dstFormat);
-            if (av_frame_copy_props(avFrameSws, m_videoFrame.avFrame()) == 0) {
+            if (avFrameSws->data[0] && av_frame_copy_props(avFrameSws, m_videoFrame.avFrame()) == 0) {
                 m_videoFrame.avFrame() = avFrameSws;
             }
         }

@@ -32,12 +32,7 @@ T.Page {
 
     onStateChanged: {
         if (root.state !== SideBarItem.Compact) {
-            var obj = d.loadItemsState();
-
-            if (!root.objectName.isEmpty()) {
-                obj[root.objectName] = { collapsed: root.state === SideBarItem.Collapsed };
-                sideBarSettings.itemsState = JSON.stringify(obj);
-            }
+            rootSideBar.setItemCollapsed(root.objectName, root.state === SideBarItem.Collapsed);
 
             if (rootSideBar.state === SideBar.Compact) {
                 rootSideBar.state = SideBar.Popup;
@@ -63,13 +58,7 @@ T.Page {
             if (rootState === SideBar.Compact) {
                 root.state = SideBarItem.Compact;
             } else {
-                var obj = d.loadItemsState();
-
-                if (!root.objectName.isEmpty() && obj[root.objectName] && obj[root.objectName].collapsed !== undefined) {
-                    root.state = obj[root.objectName].collapsed ? SideBarItem.Collapsed : SideBarItem.Expanded;
-                } else {
-                    root.state = SideBarItem.Collapsed;
-                }
+                root.state = rootSideBar.isItemCollapsed(root.objectName) ? SideBarItem.Collapsed : SideBarItem.Expanded;
             }
         }
 
@@ -77,20 +66,6 @@ T.Page {
             for (var key in root.contentChildren) {
                 root.contentChildren[key].visible = visible;
             }
-        }
-
-        function loadItemsState() {
-            var obj = {};
-
-            try {
-                if (!sideBarSettings.itemsState.isEmpty()) {
-                    obj = JSON.parse(sideBarSettings.itemsState);
-                }
-            } catch(err) {
-                Utils.log_error(qsTr("Error reading configuration!"));
-            }
-
-            return obj;
         }
     }
 

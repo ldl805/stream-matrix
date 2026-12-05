@@ -242,26 +242,28 @@ int QmlAVOptions::find(std::vector<std::string> opts, Callback cb) const
     using Result = QmlAVUtils::InvokeResult<Callback>;
     using ValueType = std::tuple_element_t<0, QmlAVUtils::InvokeArgsTuple<Callback>>;
 
-    for (const auto &[key, value] : asKeyValueRange(m_avOptions)) {
-        if (std::find(opts.begin(), opts.end(), key.toStdString()) != opts.end()) {
-            ++count;
-
-            try {
-                auto typedValue = sTo<ValueType>(value.toString().toStdString());
-
-                if constexpr (std::is_same_v<Result, QmlAVOptions::FindControl>) {
-                    if (cb(typedValue) == QmlAVOptions::MultiKey) {
-                        continue;
-                    }
-                } else {
-                    cb(typedValue);
-                }
-            } catch (...) {
-                logWarning() << "Invalid value for -" << key << " option";
-            }
-
-            break;
+    for (const auto &opt : opts) {
+        auto it = m_avOptions.constFind(QString::fromStdString(opt));
+        if (it == m_avOptions.constEnd()) {
+            continue;
         }
+        ++count;
+
+        try {
+            auto typedValue = sTo<ValueType>(it.value().toString().toStdString());
+
+            if constexpr (std::is_same_v<Result, QmlAVOptions::FindControl>) {
+                if (cb(typedValue) == QmlAVOptions::MultiKey) {
+                    continue;
+                }
+            } else {
+                cb(typedValue);
+            }
+        } catch (...) {
+            logWarning() << "Invalid value for -" << it.key() << " option";
+        }
+
+        break;
     }
 
     return count;

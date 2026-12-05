@@ -69,7 +69,7 @@ QmlAVPixelFormat::QmlAVPixelFormat(QVideoFrame::PixelFormat pixelFormat)
 bool QmlAVPixelFormat::isHWAccel() const
 {
     const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(m_avPixelFormat);
-    return desc->flags & AV_PIX_FMT_FLAG_HWACCEL;
+    return desc && (desc->flags & AV_PIX_FMT_FLAG_HWACCEL);
 }
 
 bool QmlAVPixelFormat::isQtNative() const
@@ -87,7 +87,7 @@ QmlAVPixelFormat QmlAVPixelFormat::nearestQtNative() const
 {
     if (!isQtNative()) {
         const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(m_avPixelFormat);
-        if (desc->flags & AV_PIX_FMT_FLAG_RGB) {
+        if (desc && (desc->flags & AV_PIX_FMT_FLAG_RGB)) {
             return AV_PIX_FMT_RGB32;
         }
 

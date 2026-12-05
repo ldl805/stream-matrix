@@ -4,6 +4,20 @@ All notable changes to **StreamMatrix** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.2] - 2026-12-04
+
+> **Release Summary:** Universal full-screen camera expansion across all matrix layouts, stability bug fixes, and frame/option/UI efficiency optimizations.
+
+### Changed
+- **Universal Matrix Full-Screen Expansion**: Fixed `ViewportsLayout.qml` so any multi-camera matrix (`1xN`, `Nx1`, `2x2`, `3x3`, `4x4`, non-square grids) can expand any camera to fill the entire viewscreen (`root`) rather than confining expansion to `2x2`+ or the grid's `GridLayout` bounding box.
+- **Persistent `SwsContext` & Cached HW Transfer Formats**: Moved `SwsContext` caching and `av_hwframe_transfer_get_formats()` caching into `QmlAVVideoDecoder` so scaling contexts and HW transfer formats are reused across frames instead of reallocated per frame.
+- **Direct Option Lookups & Sidebar State Cache**: Replaced full-map `std::string` scans in `QmlAVOptions::find()` with direct `QVariantMap::constFind()` lookups, and cached parsed `SideBar` item collapse state in `SideBar.qml`.
+- **Background Presentation Suspension**: Added `presentationEnabled` to `QmlAVPlayer` so hidden background grid cells skip `QVideoFrame` conversion and surface presentation while one camera is full-screen, keeping live connections active without triggering the stall watchdog.
+
+### Fixed
+- **Ctrl+Wheel Full-Screen Focus Race**: Focused the viewport before setting `fullScreen = true` in `ViewportsLayout.qml` so `onFocusChanged` does not immediately exit full screen on unfocused cells.
+- **Null-Safety & Metrics Fixes**: Added null checks for `av_pix_fmt_desc_get()` in `QmlAVPixelFormat`, null `avFormatCtx` guard in `QmlAVDemuxer::load()`, zero-height guard in `layoutRatio`, and bitrate reset to `0` when stalled in `QmlAVDemuxer::bitrate()`.
+
 ## [2.2.1] - 2026-11-21
 
 > **Release Summary:** Migrates Windows CI and release builds to MSYS2 `UCRT64` and updates Debian/Snap packaging metadata to `stream-matrix`.
@@ -233,6 +247,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **User-Isolated Lockfile**: Upgraded `SingleApplication` lockfile path from static `/tmp` to `$XDG_RUNTIME_DIR` with UID hashing for multi-user safety.
 - **Clean Default Configuration**: Removed legacy third-party demo streams and pre-configured low-latency RTSP defaults.
 
+[2.2.2]: https://github.com/ldl805/stream-matrix/compare/v2.2.1...v2.2.2
 [2.2.1]: https://github.com/ldl805/stream-matrix/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/ldl805/stream-matrix/compare/v2.1.4...v2.2.0
 [2.1.4]: https://github.com/ldl805/stream-matrix/compare/v2.1.3...v2.1.4

@@ -18,6 +18,7 @@ FocusScope {
     property alias source: qmlAvPlayer.source
     property alias muted: qmlAvPlayer.muted
     property alias volume: qmlAvPlayer.volume
+    property alias presentationEnabled: qmlAvPlayer.presentationEnabled
     readonly property alias hasAudio: qmlAvPlayer.hasAudio
     readonly property alias hasVideo: qmlAvPlayer.hasVideo
     readonly property alias fps: qmlAvPlayer.fps

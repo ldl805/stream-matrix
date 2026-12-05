@@ -6,13 +6,11 @@
 #include "qmlavframe.h"
 #include "qmlavhwoutput.h"
 
-struct SwsContext;
-
 class QmlAVVideoBuffer : public QAbstractPlanarVideoBuffer
 {
 public:
     QmlAVVideoBuffer(const QmlAVVideoFrame &videoFrame, QAbstractVideoBuffer::HandleType type);
-    virtual ~QmlAVVideoBuffer() override;
+    virtual ~QmlAVVideoBuffer() override = default;
 
     struct MapData final
     {
@@ -39,7 +37,6 @@ protected:
 
 private:
     MapMode m_mapMode;
-    SwsContext *m_swsCtx;
 };
 
 class QmlAVVideoBuffer_CPU : public QmlAVVideoBuffer
