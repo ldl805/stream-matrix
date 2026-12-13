@@ -51,7 +51,7 @@ class QmlAVPlayer : public QObject, public QQmlParserStatus
     QMLAV_PROPERTY(bool, autoReconnect, setAutoReconnect, autoReconnectChanged) = true;
     QMLAV_PROPERTY_READONLY(bool, reconnecting, reconnectingChanged) = false;
     QMLAV_PROPERTY_READONLY(int, reconnectAttempt, reconnectAttemptChanged) = 0;
-    QMLAV_PROPERTY(int, reconnectInterval, setReconnectInterval, reconnectIntervalChanged) = 6000;
+    QMLAV_PROPERTY(int, reconnectInterval, setReconnectInterval, reconnectIntervalChanged) = 1500;
     QMLAV_PROPERTY(int, maxReconnectInterval, setMaxReconnectInterval, maxReconnectIntervalChanged) = 30000;
     QMLAV_PROPERTY_READONLY(int, reconnectDelayMs, reconnectDelayMsChanged) = 0;
     QMLAV_PROPERTY_READONLY(QString, errorString, errorStringChanged) = QString();
@@ -76,7 +76,7 @@ public slots:
 
 protected:
     bool load();
-    void cleanup();
+    void cleanup(bool preserveVideoFrame = false);
     void stateMachine();
     void reset();
     void scheduleReconnect();

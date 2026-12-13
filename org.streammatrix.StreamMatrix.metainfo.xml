@@ -37,6 +37,11 @@
   </provides>
 
   <releases>
+    <release version="2.2.3" date="2026-12-13">
+      <description>
+        <p>Improved RTSP auto-reconnect behavior with faster 1.5s initial recovery, randomized jitter, last-frame retention during transient drops, and clean stall timer resets.</p>
+      </description>
+    </release>
     <release version="2.2.2" date="2026-12-04">
       <description>
         <p>Enabled full-screen single-camera expansion across all display matrix layouts (including 1xN/Nx1 and non-square grids), fixed pixel format/demuxer/focus edge cases, and added SwsContext, HW format caching, and background presentation optimizations.</p>

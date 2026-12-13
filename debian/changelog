@@ -1,3 +1,16 @@
+stream-matrix (2.2.3-1) unstable; urgency=medium
+
+  * Reduced initial RTSP reconnect backoff from 6s to 1.5s with randomized
+    jitter to avoid simultaneous reconnect spikes on shared NVRs/HomeBases.
+  * Preserved the last decoded video frame during the first transient
+    reconnect attempt so brief resets do not flash black, falling back to the
+    error/retry overlay if the first retry fails.
+  * Preserved 15s stall-watchdog tolerance for weak Wi-Fi feeds while
+    retaining the last frame on stall reconnects and resetting the stall timer
+    on automatic reconnect attempts.
+
+ -- Justin Liedel <justinliedel@gmail.com>  Sun, 13 Dec 2026 00:30:00 -0500
+
 stream-matrix (2.2.2-1) unstable; urgency=medium
 
   * Enabled single-cam full-screen expansion across all display matrix sizes

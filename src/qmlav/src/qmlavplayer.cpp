@@ -1,12 +1,14 @@
 #include "qmlavplayer.h"
 
+#include <QRandomGenerator>
+
 QmlAVPlayer::QmlAVPlayer(QObject *parent)
     : QObject(parent)
     , m_complete(false)
     , m_demuxer(nullptr)
     , m_videoSurface(nullptr)
     , m_presentedFramesCount(0)
-    , m_currentBackoffMs(6000)
+    , m_currentBackoffMs(1500)
     , m_audioOutput(nullptr)
 {
     qRegisterMetaType<QList<QVideoFrame::PixelFormat>>();
@@ -90,7 +92,7 @@ void QmlAVPlayer::stop()
     cleanup();
 }
 
-void QmlAVPlayer::cleanup()
+void QmlAVPlayer::cleanup(bool preserveVideoFrame)
 {
     logDebug() << "cleanup()";
 
@@ -115,8 +117,10 @@ void QmlAVPlayer::cleanup()
     m_sawVideoFrameSinceMetrics.store(false, std::memory_order_relaxed);
     m_supersededVideoFrames.store(0, std::memory_order_relaxed);
 
-    if (m_videoSurface && m_videoSurface->isActive()) {
-        m_videoSurface->stop();
+    if (!preserveVideoFrame) {
+        if (m_videoSurface && m_videoSurface->isActive()) {
+            m_videoSurface->stop();
+        }
     }
 
     if (m_audioOutput) {
@@ -128,7 +132,9 @@ void QmlAVPlayer::cleanup()
     m_audioIODevice.clear();
 
     setPlaybackState(QMediaPlayer::StoppedState);
-    setHasVideo(false);
+    if (!preserveVideoFrame) {
+        setHasVideo(false);
+    }
     setHasAudio(false);
     setFps(0.0);
     setBitrate(0);
@@ -252,6 +258,12 @@ void QmlAVPlayer::frameHandler(const std::shared_ptr<QmlAVFrame> frame)
             QVideoFrame qvf = *vf;
 
             if (m_videoSurface) {
+                if (m_videoSurface->isActive()) {
+                    const auto curFmt = m_videoSurface->surfaceFormat();
+                    if (curFmt.frameSize() != qvf.size() || curFmt.pixelFormat() != qvf.pixelFormat() || curFmt.handleType() != qvf.handleType()) {
+                        m_videoSurface->stop();
+                    }
+                }
                 if (!m_videoSurface->isActive()) {
                     QVideoSurfaceFormat f(qvf.size(), qvf.pixelFormat(), qvf.handleType());
 
@@ -485,16 +497,23 @@ void QmlAVPlayer::scheduleReconnect()
         m_currentBackoffMs = m_reconnectInterval;
     } else {
         m_currentBackoffMs = std::min(m_maxReconnectInterval, static_cast<int>(m_currentBackoffMs * 1.5));
+        if (m_videoSurface && m_videoSurface->isActive()) {
+            m_videoSurface->stop();
+        }
+        setHasVideo(false);
     }
 
-    setReconnectDelayMs(m_currentBackoffMs);
+    const int jitterMs = static_cast<int>(QRandomGenerator::global()->bounded(250));
+    const int delayMs = m_currentBackoffMs + jitterMs;
+
+    setReconnectDelayMs(delayMs);
 
     logInfo() << QString("Scheduling reconnect attempt %1 in %2 ms for %3")
                  .arg(m_reconnectAttempt)
-                 .arg(m_currentBackoffMs)
+                 .arg(delayMs)
                  .arg(m_source.toString());
 
-    m_reconnectTimer.start(m_currentBackoffMs);
+    m_reconnectTimer.start(delayMs);
 }
 
 void QmlAVPlayer::cancelReconnect()
@@ -515,7 +534,8 @@ void QmlAVPlayer::onReconnectTimer()
         logInfo() << QString("Executing reconnect attempt %1 for %2")
                      .arg(m_reconnectAttempt)
                      .arg(m_source.toString());
-        cleanup();
+        cleanup(m_reconnectAttempt <= 1);
+        m_timeSinceLastVideoFrame.restart();
         if (load()) {
             m_demuxer->start();
             m_metricsTimer.start();
@@ -536,9 +556,11 @@ void QmlAVPlayer::stateMachine()
         case QMediaPlayer::InvalidMedia: {
             // Internal demuxer interrupt or error
             if (m_demuxer) {
-                cleanup();
+                const bool willReconnect = m_autoPlay && (m_loops == -1 /*MediaPlayer.Infinite*/ || m_autoReconnect);
+                const bool preserveFrame = willReconnect && (m_reconnectAttempt == 0) && m_hasVideo;
+                cleanup(preserveFrame);
 
-                if (m_autoPlay && (m_loops == -1 /*MediaPlayer.Infinite*/ || m_autoReconnect)) {
+                if (willReconnect) {
                     scheduleReconnect();
                 }
             }
@@ -574,7 +596,7 @@ void QmlAVPlayer::updateMetrics()
     if (m_playbackState == QMediaPlayer::PlayingState && m_hasVideo && m_autoReconnect && !m_reconnecting) {
         if (m_timeSinceLastVideoFrame.isValid() && m_timeSinceLastVideoFrame.hasExpired(15000)) {
             logWarning() << QString("Stalled video feed detected (no frames for 15s). Closing socket and scheduling reconnect: %1").arg(m_source.toString());
-            cleanup();
+            cleanup(true);
             scheduleReconnect();
             return;
         }

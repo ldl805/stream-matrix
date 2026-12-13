@@ -4,6 +4,15 @@ All notable changes to **StreamMatrix** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.3] - 2026-12-13
+
+> **Release Summary:** Faster, smoother RTSP stream reconnection with last-frame retention on transient drops, retry jitter, and clean stall timer resets.
+
+### Changed
+- **Faster Initial Reconnect & Jitter**: Reduced default `reconnectInterval` in `QmlAVPlayer` from `6000 ms` to `1500 ms` with up to `250 ms` randomized jitter to prevent simultaneous reconnect spikes against shared NVRs/HomeBases.
+- **Seamless First-Attempt Frame Retention**: Updated `QmlAVPlayer::cleanup(bool preserveVideoFrame)` to keep the last decoded video frame on screen during the initial fast reconnect attempt (clearing the surface and displaying the reconnect overlay if attempt 1 fails), with automatic `QVideoSurfaceFormat` reset if resolution or pixel format changes on recovery.
+- **Clean Stall Watchdog Recovery**: Preserved the 15s stalled-feed watchdog tolerance for edge-of-range Wi-Fi cameras while preserving the last frame on stall-triggered reconnects and resetting `m_timeSinceLastVideoFrame` cleanly on automatic reconnect attempts.
+
 ## [2.2.2] - 2026-12-04
 
 > **Release Summary:** Universal full-screen camera expansion across all matrix layouts, stability bug fixes, and frame/option/UI efficiency optimizations.
@@ -247,6 +256,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **User-Isolated Lockfile**: Upgraded `SingleApplication` lockfile path from static `/tmp` to `$XDG_RUNTIME_DIR` with UID hashing for multi-user safety.
 - **Clean Default Configuration**: Removed legacy third-party demo streams and pre-configured low-latency RTSP defaults.
 
+[2.2.3]: https://github.com/ldl805/stream-matrix/compare/v2.2.2...v2.2.3
 [2.2.2]: https://github.com/ldl805/stream-matrix/compare/v2.2.1...v2.2.2
 [2.2.1]: https://github.com/ldl805/stream-matrix/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/ldl805/stream-matrix/compare/v2.1.4...v2.2.0
