@@ -1,0 +1,39 @@
+services:
+  stream-matrix:
+    image: liedel/stream-matrix:latest
+    container_name: stream-matrix
+    restart: unless-stopped
+    shm_size: "512m"
+    ports:
+      # noVNC Web UI (http://<host>:6080)
+      - "6080:6080"
+      # Optional: raw VNC port
+      # - "5900:5900"
+    environment:
+      - DISPLAY_MODE=auto
+      - SCREEN_WIDTH=1920
+      - SCREEN_HEIGHT=1080
+      # Optional: protect VNC/noVNC with a password
+      # - VNC_PASSWORD=changeme
+    volumes:
+      - ./config:/config
+    # Optional: enable GPU hardware decoding (VAAPI / DRM)
+    # devices:
+    #   - /dev/dri:/dev/dri
+
+  # Example: Native Host X11 Display Passthrough
+  # Uncomment and run `xhost +local:docker` on the host before starting.
+  #
+  # stream-matrix-x11:
+  #   image: liedel/stream-matrix:latest
+  #   container_name: stream-matrix-x11
+  #   restart: unless-stopped
+  #   network_mode: host
+  #   environment:
+  #     - DISPLAY=${DISPLAY:-:0}
+  #     - DISPLAY_MODE=native
+  #   volumes:
+  #     - ./config:/config
+  #     - /tmp/.X11-unix:/tmp/.X11-unix:rw
+  #   devices:
+  #     - /dev/dri:/dev/dri

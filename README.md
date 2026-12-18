@@ -20,6 +20,7 @@ Download pre-built packages from the [**Latest GitHub Release**](https://github.
 | **Raspberry Pi OS / Debian** | `arm64` | `.deb` Package (`bookworm` / `trixie`) | `sudo apt install ./stream-matrix_<ver>_debian-<distro>_arm64.deb` |
 | **Ubuntu** | `amd64` / `arm64` | `.deb` Package | `sudo apt install ./stream-matrix_<ver>_<arch>.deb` |
 | **Generic Linux** | `x86_64` / `aarch64` | `.tar.gz` Archive | Extract archive and run `bin/stream-matrix` |
+| **Docker** | `amd64` / `arm64` | Container Image | `docker run -p 6080:6080 -v ./config:/config liedel/stream-matrix:latest` |
 
 ---
 
@@ -107,6 +108,33 @@ ctest --test-dir build --output-on-failure
 # 3. Package standalone ZIP archive and NSIS installer
 cpack --config build/CPackConfig.cmake -B build -G "ZIP;NSIS"
 ```
+</details>
+
+<details>
+<summary><strong>Docker (Web UI via noVNC & Native X11/Wayland)</strong></summary>
+
+StreamMatrix ships a multi-architecture (`linux/amd64`, `linux/arm64`) Docker image on Docker Hub (`liedel/stream-matrix`) that automatically runs a browser-accessible **noVNC Web UI** by default, or uses **native host X11/Wayland display passthrough** when a display socket is mounted.
+
+```bash
+# Quick start (Web UI at http://localhost:6080)
+docker run -d \
+  --name stream-matrix \
+  --restart unless-stopped \
+  --shm-size=512m \
+  -p 6080:6080 \
+  -v ./config:/config \
+  liedel/stream-matrix:latest
+
+# Or using Docker Compose
+docker compose up -d
+```
+
+Optional environment variables:
+- `DISPLAY_MODE`: `auto` (default), `novnc`, or `native`
+- `SCREEN_WIDTH` / `SCREEN_HEIGHT`: Virtual display resolution in noVNC mode (default `1920`×`1080`)
+- `VNC_PASSWORD`: Protect noVNC/VNC access with a password (default: none)
+- Pass `--device /dev/dri:/dev/dri` for GPU hardware decoding (VAAPI/DRM)
+
 </details>
 
 <details>

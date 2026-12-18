@@ -1,0 +1,16 @@
+.git
+.github
+.lupdate
+build
+build-*
+*.deb
+*.tar.gz
+*.zip
+*.exe
+*.AppImage
+docker-compose*.yml
+config
+README.md
+CHANGELOG.md
+CONTRIBUTING.md
+SECURITY.md
