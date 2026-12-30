@@ -13,9 +13,6 @@ QmlAVPlayer::QmlAVPlayer(QObject *parent)
 {
     qRegisterMetaType<QList<QVideoFrame::PixelFormat>>();
 
-    m_playTimer.setSingleShot(true);
-    connect(&m_playTimer, &QTimer::timeout, this, &QmlAVPlayer::play);
-
     m_reconnectTimer.setSingleShot(true);
     connect(&m_reconnectTimer, &QTimer::timeout, this, &QmlAVPlayer::onReconnectTimer);
 
@@ -23,7 +20,7 @@ QmlAVPlayer::QmlAVPlayer(QObject *parent)
     connect(&m_metricsTimer, &QTimer::timeout, this, &QmlAVPlayer::updateMetrics);
 
     m_framePaceTimer.setSingleShot(true);
-    m_framePaceTimer.setTimerType(Qt::PreciseTimer);
+    m_framePaceTimer.setTimerType(Qt::CoarseTimer);
     connect(&m_framePaceTimer, &QTimer::timeout, this, &QmlAVPlayer::presentPendingVideoFrame);
 
     m_fpsTimer.start();
@@ -57,7 +54,10 @@ void QmlAVPlayer::play()
     setErrorString(QString());
     m_timeSinceLastVideoFrame.restart();
 
-    if (load()) {
+    if (!m_demuxer) {
+        load();
+    }
+    if (m_demuxer && m_playbackState != QMediaPlayer::PlayingState) {
         m_demuxer->start();
         m_metricsTimer.start();
     }
@@ -66,9 +66,16 @@ void QmlAVPlayer::play()
 void QmlAVPlayer::retry()
 {
     logDebug() << "retry()";
+    if (!m_source.isValid() || m_source.isEmpty()) {
+        cancelReconnect();
+        return;
+    }
     bool timerWasActive = m_reconnectTimer.isActive();
     m_reconnectTimer.stop();
-    m_autoPlay = true;
+    if (!m_autoPlay) {
+        m_autoPlay = true;
+        emit autoPlayChanged(true);
+    }
     setReconnecting(true);
     setReconnectDelayMs(0);
     if (!timerWasActive || m_reconnectAttempt <= 0) {
@@ -101,6 +108,7 @@ void QmlAVPlayer::cleanup(bool preserveVideoFrame)
     m_timeSinceLastVideoFrame.invalidate();
     m_lastPresentedPtsUs = AV_NOPTS_VALUE;
     m_lastPresentedWallUs = 0;
+    m_presentedFramesCount = 0;
 
     if (m_demuxer) {
         disconnect(m_demuxer, nullptr, this, nullptr);
@@ -163,12 +171,19 @@ void QmlAVPlayer::onFrameDecoded(const std::shared_ptr<QmlAVFrame> frame)
     if (frame->type() == QmlAVFrame::TypeVideo) {
         m_sawVideoFrameSinceMetrics.store(true, std::memory_order_relaxed);
         if (!m_presentationEnabledAtom.load(std::memory_order_acquire)) {
+            if (m_reconnectingAtom.load(std::memory_order_acquire)) {
+                QMetaObject::invokeMethod(this, [this]() {
+                    if (m_reconnecting && m_playbackState == QMediaPlayer::PlayingState && !m_presentationEnabled) {
+                        cancelReconnect();
+                    }
+                }, Qt::QueuedConnection);
+            }
             return;
         }
         bool schedule = false;
         {
             std::lock_guard<std::mutex> lock(m_pendingVideoFrameMutex);
-            constexpr size_t MAX_PENDING_FRAMES = 6;
+            constexpr size_t MAX_PENDING_FRAMES = 3;
             while (m_pendingVideoFrames.size() >= MAX_PENDING_FRAMES) {
                 m_pendingVideoFrames.pop_front();
                 m_supersededVideoFrames.fetch_add(1, std::memory_order_relaxed);
@@ -182,6 +197,9 @@ void QmlAVPlayer::onFrameDecoded(const std::shared_ptr<QmlAVFrame> frame)
             QMetaObject::invokeMethod(this, &QmlAVPlayer::presentPendingVideoFrame, Qt::QueuedConnection);
         }
     } else {
+        if (!m_audioEnabledAtom.load(std::memory_order_acquire)) {
+            return;
+        }
         QMetaObject::invokeMethod(this, [this, frame]() {
             frameHandler(frame);
         }, Qt::QueuedConnection);
@@ -210,12 +228,13 @@ void QmlAVPlayer::presentPendingVideoFrame()
         }
 
         const auto &front = m_pendingVideoFrames.front();
-        if (m_lastPresentedPtsUs != AV_NOPTS_VALUE) {
-            const qint64 ptsDeltaUs = front->pts() - m_lastPresentedPtsUs;
+        const qint64 frontPts = front->pts();
+        if (m_lastPresentedPtsUs != AV_NOPTS_VALUE && frontPts != AV_NOPTS_VALUE) {
+            const qint64 ptsDeltaUs = frontPts - m_lastPresentedPtsUs;
             if (ptsDeltaUs > 1000 && ptsDeltaUs < 250000) {
                 const size_t queued = m_pendingVideoFrames.size();
-                // Gently accelerate pacing when 3+ frames are buffered to drain bursts without drift
-                const double factor = (queued >= 4) ? 0.75 : (queued >= 3 ? 0.85 : 0.95);
+                // Gently accelerate pacing when 2+ frames are buffered to drain bursts without drift
+                const double factor = (queued >= 3) ? 0.75 : (queued >= 2 ? 0.85 : 0.95);
                 const qint64 pacedDeltaUs = static_cast<qint64>(ptsDeltaUs * factor);
                 const qint64 waitUs = (m_lastPresentedWallUs + pacedDeltaUs) - nowUs;
                 if (waitUs > 2000) {
@@ -323,15 +342,24 @@ void QmlAVPlayer::frameHandler(const std::shared_ptr<QmlAVFrame> frame)
             if (!m_audioOutput) {
                 if (af->audioFormat().isValid()) {
                     auto f = af->audioFormat();
-                    logDebug() << "Starting with: " << f;
                     auto outputDevice = QAudioDeviceInfo::defaultOutputDevice();
-                    m_audioOutput = new QAudioOutput(outputDevice, f);
-                    m_audioOutput->setVolume(QAudio::convertVolume(m_volume,
-                                                                   QAudio::LogarithmicVolumeScale,
-                                                                   QAudio::LinearVolumeScale));
-                    m_audioOutput->start(&m_audioIODevice);
-                    setHasAudio(true);
+                    if (!outputDevice.isNull()) {
+                        if (!outputDevice.isFormatSupported(f)) {
+                            logWarning() << "Requested audio format not supported, using nearest format:" << f;
+                            f = outputDevice.nearestFormat(f);
+                        }
+                        logDebug() << "Starting with: " << f;
+                        m_audioOutput = new QAudioOutput(outputDevice, f);
+                        m_audioOutput->setVolume(QAudio::convertVolume(m_volume,
+                                                                       QAudio::LogarithmicVolumeScale,
+                                                                       QAudio::LinearVolumeScale));
+                        m_audioOutput->start(&m_audioIODevice);
+                        setHasAudio(true);
+                    }
                 }
+            }
+            if (m_reconnecting && !m_hasVideo && m_demuxer && !m_demuxer->hasVideoStream()) {
+                cancelReconnect();
             }
         }
     }
@@ -408,8 +436,10 @@ void QmlAVPlayer::setMuted(QmlAVPropertyType<bool> muted)
 
     m_muted = muted;
 
+    const bool audioEnabled = !m_muted && m_volume > 0.0;
+    m_audioEnabledAtom.store(audioEnabled, std::memory_order_release);
     if (m_demuxer) {
-        m_demuxer->setAudioEnabled(!m_muted && m_volume > 0.0);
+        m_demuxer->setAudioEnabled(audioEnabled);
     }
     if (m_muted) {
         m_audioIODevice.clear();
@@ -426,8 +456,10 @@ void QmlAVPlayer::setVolume(QmlAVPropertyType<double> volume)
 
     m_volume = volume;
 
+    const bool audioEnabled = !m_muted && m_volume > 0.0;
+    m_audioEnabledAtom.store(audioEnabled, std::memory_order_release);
     if (m_demuxer) {
-        m_demuxer->setAudioEnabled(!m_muted && m_volume > 0.0);
+        m_demuxer->setAudioEnabled(audioEnabled);
     }
 
     if (m_audioOutput) {
@@ -456,18 +488,36 @@ void QmlAVPlayer::setPresentationEnabled(QmlAVPropertyType<bool> enabled)
         {
             std::lock_guard<std::mutex> lock(m_pendingVideoFrameMutex);
             m_pendingVideoFrames.clear();
+            m_videoFrameQueued.store(false, std::memory_order_release);
         }
-        m_videoFrameQueued.store(false, std::memory_order_release);
+        m_lastPresentedPtsUs = AV_NOPTS_VALUE;
+        m_lastPresentedWallUs = 0;
     }
 
     emit presentationEnabledChanged(enabled);
 }
 
+void QmlAVPlayer::setAutoReconnect(QmlAVPropertyType<bool> autoReconnect)
+{
+    if (m_autoReconnect == autoReconnect) {
+        return;
+    }
+
+    m_autoReconnect = autoReconnect;
+    if (!m_autoReconnect) {
+        cancelReconnect();
+    }
+
+    emit autoReconnectChanged(autoReconnect);
+}
+
 bool QmlAVPlayer::load()
 {
-    if (!m_demuxer && m_source.isValid()) {
+    if (!m_demuxer && m_source.isValid() && !m_source.isEmpty()) {
         m_demuxer = new QmlAVDemuxer();
-        m_demuxer->setAudioEnabled(!m_muted && m_volume > 0.0);
+        const bool audioEnabled = !m_muted && m_volume > 0.0;
+        m_audioEnabledAtom.store(audioEnabled, std::memory_order_release);
+        m_demuxer->setAudioEnabled(audioEnabled);
 
         connect(m_demuxer, &QmlAVDemuxer::frameFinished, this, &QmlAVPlayer::onFrameDecoded, Qt::DirectConnection);
         connect(m_demuxer, &QmlAVDemuxer::playbackStateChanged, this, &QmlAVPlayer::setPlaybackState);
@@ -504,7 +554,7 @@ void QmlAVPlayer::scheduleReconnect()
     }
 
     const int jitterMs = static_cast<int>(QRandomGenerator::global()->bounded(250));
-    const int delayMs = m_currentBackoffMs + jitterMs;
+    const int delayMs = std::min(m_maxReconnectInterval, m_currentBackoffMs + jitterMs);
 
     setReconnectDelayMs(delayMs);
 
@@ -528,7 +578,7 @@ void QmlAVPlayer::cancelReconnect()
 
 void QmlAVPlayer::onReconnectTimer()
 {
-    if (m_autoPlay && m_reconnecting && m_source.isValid()) {
+    if (m_autoPlay && m_autoReconnect && m_reconnecting && m_source.isValid() && !m_source.isEmpty()) {
         setReconnectDelayMs(0);
         setErrorString(QString());
         logInfo() << QString("Executing reconnect attempt %1 for %2")
@@ -556,7 +606,11 @@ void QmlAVPlayer::stateMachine()
         case QMediaPlayer::InvalidMedia: {
             // Internal demuxer interrupt or error
             if (m_demuxer) {
-                const bool willReconnect = m_autoPlay && (m_loops == -1 /*MediaPlayer.Infinite*/ || m_autoReconnect);
+                const bool isLive = m_demuxer->clock().realTime;
+                const bool willReconnect = m_autoPlay && (
+                    m_loops == -1 /*MediaPlayer.Infinite*/ ||
+                    (m_autoReconnect && (m_status != QMediaPlayer::EndOfMedia || isLive))
+                );
                 const bool preserveFrame = willReconnect && (m_reconnectAttempt == 0) && m_hasVideo;
                 cleanup(preserveFrame);
 
@@ -675,6 +729,12 @@ void QmlAVPlayer::setStatus(const QMediaPlayer::MediaStatus status)
 
     stateMachine();
 
+    if (m_reconnecting && m_playbackState == QMediaPlayer::PlayingState && m_demuxer &&
+        status == QMediaPlayer::BufferedMedia &&
+        !m_demuxer->hasVideoStream() && m_demuxer->hasAudioStream()) {
+        cancelReconnect();
+    }
+
     emit statusChanged(status);
 }
 
@@ -757,6 +817,7 @@ void QmlAVPlayer::setReconnecting(bool reconnecting)
 {
     if (m_reconnecting == reconnecting) return;
     m_reconnecting = reconnecting;
+    m_reconnectingAtom.store(reconnecting, std::memory_order_release);
     emit reconnectingChanged(reconnecting);
 }
 

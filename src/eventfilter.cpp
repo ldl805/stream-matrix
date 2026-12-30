@@ -1,6 +1,7 @@
 #include "eventfilter.h"
 
-#include <QJSValue>
+#include <algorithm>
+
 #include <QMouseEvent>
 #include <QCoreApplication>
 
@@ -8,9 +9,9 @@ QMetaEnum EventFilter::m_metaEnum(QMetaEnum::fromType<QEvent::Type>());
 
 EventFilter::EventFilter(QObject *parent)
     : QObject(parent)
-    , m_watched(nullptr)
 {
     connect(this, &EventFilter::scopeChanged, this, &EventFilter::installEventFilter);
+    connect(this, &EventFilter::enabledChanged, this, &EventFilter::installEventFilter);
 }
 
 bool EventFilter::eventFilter([[maybe_unused]] QObject *watched, QEvent *event)
@@ -62,6 +63,11 @@ void EventFilter::installEventFilter()
 {
     if (m_watched) {
         m_watched->removeEventFilter(this);
+        m_watched = nullptr;
+    }
+
+    if (!m_componentComplete || !m_enabled) {
+        return;
     }
 
     m_watched = (m_scope == Scope::Application) ? QCoreApplication::instance() : parent();

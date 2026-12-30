@@ -1,19 +1,23 @@
 Source: stream-matrix
 Section: video
 Priority: optional
-Maintainer: Justin Liedel <justinliedel@gmail.com>
-Build-Depends: debhelper (>= 9),
+Maintainer: ldl805 <liedel@gmail.com>
+Build-Depends: debhelper (>= 12),
                libva-dev,
+               libgl-dev,
                libglx-dev,
+               libx11-dev,
                libavformat-dev,
                libavcodec-dev,
                libavutil-dev,
                libswscale-dev,
                libswresample-dev,
                libavdevice-dev,
+               qtbase5-dev,
                qtdeclarative5-dev,
                qtmultimedia5-dev,
                qttools5-dev,
+               qttools5-dev-tools,
                libgtest-dev,
                git,
                cmake,
@@ -26,8 +30,10 @@ Vcs-Browser: https://github.com/ldl805/stream-matrix
 Package: stream-matrix
 Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends},
+         libqt5svg5,
          libqt5multimedia5-plugins,
          qtwayland5,
+         qml-module-qtquick2,
          qml-module-qtquick-layouts,
          qml-module-qtqml-models2,
          qml-module-qtquick-controls,

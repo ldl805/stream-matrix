@@ -1,9 +1,15 @@
 #include "qmlavoptions.h"
 #include "qmlavhwoutput.h"
 
+#include <algorithm>
+#include <cctype>
+#include <limits>
+#include <stdexcept>
+
 #include <QGuiApplication>
 
 extern "C" {
+#include <libavutil/hwcontext.h>
 #include <libavutil/parseutils.h>
 }
 
@@ -74,15 +80,44 @@ AVHWDeviceType QmlAVOptions::avHWDeviceType() const
             if (type == AV_HWDEVICE_TYPE_NONE) {
                 type = av_hwdevice_find_type_by_name("dxva2");
             }
-#elif defined(__linux__)
-            type = av_hwdevice_find_type_by_name("vaapi");
-            if (type == AV_HWDEVICE_TYPE_NONE) {
-                type = av_hwdevice_find_type_by_name("drm");
-            }
-#endif
             if (type == AV_HWDEVICE_TYPE_NONE) {
                 type = av_hwdevice_iterate_types(AV_HWDEVICE_TYPE_NONE);
             }
+#elif defined(__linux__)
+#if defined(__aarch64__) || defined(__arm__)
+            const char *const candidates[] = {"drm", "vaapi"};
+#else
+            const char *const candidates[] = {"vaapi", "drm"};
+#endif
+            for (const char *name : candidates) {
+                AVHWDeviceType candidate = av_hwdevice_find_type_by_name(name);
+                if (candidate == AV_HWDEVICE_TYPE_NONE) {
+                    continue;
+                }
+                AVBufferRef *probeCtx = nullptr;
+                if (av_hwdevice_ctx_create(&probeCtx, candidate, nullptr, nullptr, 0) == 0) {
+                    av_buffer_unref(&probeCtx);
+                    type = candidate;
+                    break;
+                }
+            }
+            if (type == AV_HWDEVICE_TYPE_NONE) {
+                AVHWDeviceType iter = AV_HWDEVICE_TYPE_NONE;
+                while ((iter = av_hwdevice_iterate_types(iter)) != AV_HWDEVICE_TYPE_NONE) {
+                    if (iter == AV_HWDEVICE_TYPE_DRM || iter == AV_HWDEVICE_TYPE_VAAPI) {
+                        continue;
+                    }
+                    AVBufferRef *probeCtx = nullptr;
+                    if (av_hwdevice_ctx_create(&probeCtx, iter, nullptr, nullptr, 0) == 0) {
+                        av_buffer_unref(&probeCtx);
+                        type = iter;
+                        break;
+                    }
+                }
+            }
+#else
+            type = av_hwdevice_iterate_types(AV_HWDEVICE_TYPE_NONE);
+#endif
             return;
         }
         type = av_hwdevice_find_type_by_name(value.c_str());
@@ -219,13 +254,30 @@ std::optional<AVRational> QmlAVOptions::aspectRatio() const
 template<>
 bool QmlAVOptions::sTo<bool>(std::string value) const
 {
-    return value.size() == 0 || value == "true";
+    if (value.empty()) {
+        return true;
+    }
+    std::transform(value.begin(), value.end(), value.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return value == "true" || value == "1" || value == "yes" || value == "on";
 }
 
 template<>
 uint32_t QmlAVOptions::sTo<uint32_t>(std::string value) const
 {
-    return std::stoul(value);
+    size_t start = 0;
+    while (start < value.size() && std::isspace(static_cast<unsigned char>(value[start]))) {
+        ++start;
+    }
+    if (start >= value.size() || value[start] == '-') {
+        throw std::invalid_argument("negative or empty uint32_t");
+    }
+    size_t pos = 0;
+    unsigned long parsed = std::stoul(value.substr(start), &pos);
+    if (pos != value.size() - start || parsed > std::numeric_limits<uint32_t>::max()) {
+        throw std::out_of_range("uint32_t out of range or trailing characters");
+    }
+    return static_cast<uint32_t>(parsed);
 }
 
 template<typename Callback>

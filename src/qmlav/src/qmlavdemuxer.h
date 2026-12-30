@@ -96,6 +96,7 @@ public:
 
     void setAudioEnabled(bool enabled) { m_audioEnabled.store(enabled, std::memory_order_relaxed); }
     bool isAudioEnabled() const { return m_audioEnabled.load(std::memory_order_relaxed); }
+    bool hasVideoStream() const { return m_context && m_context->videoDecoder && m_context->videoDecoder->isOpen(); }
     bool hasAudioStream() const { return m_context && m_context->audioDecoder && m_context->audioDecoder->isOpen(); }
 
 signals:

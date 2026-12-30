@@ -38,7 +38,7 @@ import QtQuick 2.12
 import QtQuick.Templates 2.12 as T
 import QtQuick.Controls 2.12
 import QtQuick.Controls.impl 2.12
-import CCTV_Viewer.Themes 1.0
+import StreamMatrix.Themes 1.0
 
 T.CheckBox {
     id: control

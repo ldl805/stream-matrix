@@ -32,7 +32,10 @@ T.Page {
 
     onStateChanged: {
         if (root.state !== SideBarItem.Compact) {
-            rootSideBar.setItemCollapsed(root.objectName, root.state === SideBarItem.Collapsed);
+            var wantCollapsed = (root.state === SideBarItem.Collapsed);
+            if (rootSideBar.isItemCollapsed(root.objectName) !== wantCollapsed) {
+                rootSideBar.setItemCollapsed(root.objectName, wantCollapsed);
+            }
 
             if (rootSideBar.state === SideBar.Compact) {
                 rootSideBar.state = SideBar.Popup;
@@ -40,9 +43,11 @@ T.Page {
         }
     }
 
+    Component.onCompleted: d.setContentChildrenVisible(background.visible)
+
     Behavior on implicitHeight {
         PropertyAnimation {
-            id: collapseAnimaton
+            id: collapseAnimation
 
             duration: 150
             easing.type: Easing.InSine
@@ -63,8 +68,11 @@ T.Page {
         }
 
         function setContentChildrenVisible(visible) {
-            for (var key in root.contentChildren) {
-                root.contentChildren[key].visible = visible;
+            for (var i = 0; i < root.contentChildren.length; ++i) {
+                var child = root.contentChildren[i];
+                if (child) {
+                    child.visible = visible;
+                }
             }
         }
     }
@@ -190,13 +198,14 @@ T.Page {
             Rectangle {
                 id: headerBackground
 
+                readonly property bool active: header.hovered || root.state === SideBarItem.Expanded || collapseAnimation.running
                 color: "#17a9ca"
-                visible: header.hovered || root.state === SideBarItem.Expanded || collapseAnimaton.running
-                opacity: visible ? 1 : 0
+                opacity: active ? 1 : 0
+                visible: active || opacity > 0
                 anchors.fill: parent
 
                 Behavior on opacity {
-                    OpacityAnimator {
+                    NumberAnimation {
                         duration: 100
                     }
                 }
@@ -227,7 +236,7 @@ T.Page {
         id: background
 
         color: Qt.lighter(containerBackground.color, 1.6)
-        visible: root.state === SideBarItem.Expanded || collapseAnimaton.running
+        visible: root.state === SideBarItem.Expanded || collapseAnimation.running
 
         onVisibleChanged: d.setContentChildrenVisible(visible)
     }

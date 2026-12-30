@@ -16,27 +16,85 @@ ApplicationWindow {
 
     visible: true
     visibility: Context.config.fullScreen ? Window.FullScreen : Window.Windowed
-    width: rootWindowSettings.width
-    height: rootWindowSettings.height
+    width: 1280 + 48 // SideBar compact width
+    height: 720
 
-    onClosing: Qt.quit()
+    property bool geometryInitialized: false
+    property bool fullScreenCliOverride: false
+    property bool currentIndexCliOverride: false
+    property bool modelsLoaded: false
+
+    function isTextInputFocused() {
+        var f = rootWindow.activeFocusItem;
+        return f !== null && f.selectedText !== undefined;
+    }
+
+    function flushPendingSaves() {
+        if (saveModelsTimer.running) {
+            saveModelsTimer.stop();
+            if (rootWindow.modelsLoaded && layoutsCollectionModel.count > 0) {
+                var serialized = JSON.stringify(layoutsCollectionModel.toJSValue());
+                if (serialized && serialized.length > 2) {
+                    layoutsCollectionSettings.models = serialized;
+                }
+            }
+        }
+        if (saveGeometryTimer.running) {
+            saveGeometryTimer.stop();
+            saveWindowGeometry();
+        }
+    }
+
+    function saveWindowGeometry() {
+        if (rootWindow.geometryInitialized &&
+            !Context.config.fullScreen &&
+            rootWindow.visibility === Window.Windowed &&
+            rootWindow.width > 0 && rootWindow.height > 0) {
+            rootWindowSettings.width = rootWindow.width;
+            rootWindowSettings.height = rootWindow.height;
+        }
+    }
+
+    onWidthChanged: if (geometryInitialized) saveGeometryTimer.restart()
+    onHeightChanged: if (geometryInitialized) saveGeometryTimer.restart()
+    onClosing: {
+        flushPendingSaves();
+        Qt.quit();
+    }
+    Component.onCompleted: {
+        if (rootWindowSettings.width > 0) {
+            rootWindow.width = rootWindowSettings.width;
+        }
+        if (rootWindowSettings.height > 0) {
+            rootWindow.height = rootWindowSettings.height;
+        }
+        rootWindow.geometryInitialized = true;
+    }
+    Component.onDestruction: flushPendingSaves()
 
     // Right-to-left User Interfaces support
     LayoutMirroring.enabled: Qt.application.layoutDirection == Qt.RightToLeft
     LayoutMirroring.childrenInherit: true
 
-    Binding {
-        target: rootWindowSettings
-        property: "width"
-        value: rootWindow.width
-        when: !Context.config.fullScreen
+    Timer {
+        id: saveGeometryTimer
+        interval: 250
+        repeat: false
+        onTriggered: rootWindow.saveWindowGeometry()
     }
 
-    Binding {
-        target: rootWindowSettings
-        property: "height"
-        value: rootWindow.height
-        when: !Context.config.fullScreen
+    Timer {
+        id: saveModelsTimer
+        interval: 250
+        repeat: false
+        onTriggered: {
+            if (rootWindow.modelsLoaded && layoutsCollectionModel.count > 0) {
+                var serialized = JSON.stringify(layoutsCollectionModel.toJSValue());
+                if (serialized && serialized.length > 2) {
+                    layoutsCollectionSettings.models = serialized;
+                }
+            }
+        }
     }
 
     Settings {
@@ -58,13 +116,19 @@ ApplicationWindow {
         property string sidebarPosition: "right"
 
         Component.onCompleted: {
-            // Do not initialize "fullScreen" if option "-f" is set
-            if (!Context.config.fullScreen) {
+            // Do not initialize or overwrite "fullScreen" if option "-f" is set
+            rootWindow.fullScreenCliOverride = Context.config.fullScreen;
+            if (!rootWindow.fullScreenCliOverride) {
                 Context.config.fullScreen = rootWindowSettings.fullScreen;
             }
-
-            rootWindowSettings.fullScreen = Qt.binding(function() { return Context.config.fullScreen; });
         }
+    }
+
+    Binding {
+        target: rootWindowSettings
+        property: "fullScreen"
+        value: Context.config.fullScreen
+        when: !rootWindow.fullScreenCliOverride
     }
 
     Settings {
@@ -131,17 +195,16 @@ ApplicationWindow {
     Shortcut {
         sequence: "M"
         context: Qt.ApplicationShortcut
+        enabled: !rootWindow.isTextInputFocused()
         onActivated: {
-            if (Utils.currentLayout().focusIndex >= 0) {
-                var item = Utils.currentModel().get(Utils.currentLayout().focusIndex);
-                var viewport = Utils.currentLayout().get(Utils.currentLayout().focusIndex);
+            var layout = Utils.currentLayout();
+            var model = Utils.currentModel();
+            if (layout && model && layout.focusIndex >= 0) {
+                var item = model.get(layout.focusIndex);
+                var viewport = layout.get(layout.focusIndex);
 
-                if (viewport.hasAudio) {
-                    if (item.volume > 0) {
-                        item.volume = 0;
-                    } else {
-                        item.volume = 1;
-                    }
+                if (item && viewport && viewport.hasAudio) {
+                    item.volume = item.volume > 0 ? 0 : 1;
                 }
             }
         }
@@ -149,6 +212,7 @@ ApplicationWindow {
     Shortcut {
         sequence: "D"
         context: Qt.ApplicationShortcut
+        enabled: !rootWindow.isTextInputFocused()
         onActivated: {
             viewSettings.showDiagnostics = !viewSettings.showDiagnostics;
         }
@@ -156,7 +220,7 @@ ApplicationWindow {
     Shortcut {
         sequence: "Alt+Right"
         context: Qt.ApplicationShortcut
-        onActivated: stackLayout.currentIndex = Math.min(stackLayout.currentIndex + 1, stackLayout.count - 1)
+        onActivated: stackLayout.currentIndex = Math.min(stackLayout.currentIndex + 1, Math.max(0, stackLayout.count - 1))
     }
     Shortcut {
         sequence: "Alt+Left"
@@ -178,7 +242,7 @@ ApplicationWindow {
     Shortcut {
         sequence: "Space"
         context: Qt.ApplicationShortcut
-        enabled: presetsSettings.carouselRunning
+        enabled: presetsSettings.carouselRunning && !rootWindow.isTextInputFocused()
         onActivated: carouselTimer.paused = !carouselTimer.paused
     }
     Shortcut {
@@ -192,7 +256,7 @@ ApplicationWindow {
         }
     }
     Shortcut {
-        sequences: [StandardKey.Quit, StandardKey.Close, "Ctrl+Q", "Ctrl+W", "Alt+F4", "q", "Q", "Ctrl+C"]
+        sequences: [StandardKey.Quit, StandardKey.Close, "Ctrl+Q", "Ctrl+W", "Alt+F4"]
         context: Qt.ApplicationShortcut
         onActivated: Qt.quit()
     }
@@ -217,10 +281,14 @@ ApplicationWindow {
             size: Qt.size(1, 1)
         }
 
-        onCountChanged: stackLayout.currentIndex = stackLayout.currentIndex.clamp(0, layoutsCollectionModel.count - 1)
+        onCountChanged: {
+            if (layoutsCollectionModel.count > 0) {
+                stackLayout.currentIndex = stackLayout.currentIndex.clamp(0, layoutsCollectionModel.count - 1);
+            }
+        }
         Component.onCompleted: {
             try {
-                if (!layoutsCollectionSettings.models.isEmpty()) {
+                if (layoutsCollectionSettings.models && !layoutsCollectionSettings.models.isEmpty()) {
                     fromJSValue(JSON.parse(layoutsCollectionSettings.models));
                 }
             } catch(err) {
@@ -228,12 +296,20 @@ ApplicationWindow {
             }
 
             layoutsCollectionModel.changed.connect(function () {
-                layoutsCollectionSettings.models = JSON.stringify(toJSValue());
+                if (rootWindow.modelsLoaded) {
+                    saveModelsTimer.restart();
+                }
             });
 
-            // Force initialize "currentIndex" if option "-p" is set
-            var currentIndex = (Context.config.currentIndex >= 0) ? Context.config.currentIndex : layoutsCollectionSettings.currentIndex;
-            stackLayout.currentIndex = currentIndex.clamp(0, layoutsCollectionModel.count - 1);
+            rootWindow.modelsLoaded = true;
+
+            // Force initialize "currentIndex" if option "-p" is set without overwriting persisted value
+            rootWindow.currentIndexCliOverride = (Context.config.currentIndex >= 0);
+            var currentIndex = rootWindow.currentIndexCliOverride ? Context.config.currentIndex : layoutsCollectionSettings.currentIndex;
+            if (layoutsCollectionModel.count > 0) {
+                stackLayout.currentIndex = currentIndex.clamp(0, layoutsCollectionModel.count - 1);
+            }
+            stackLayout.initialized = true;
         }
     }
 
@@ -248,10 +324,13 @@ ApplicationWindow {
 
             visible: false
             currentIndex: -1
+            property bool initialized: false
             anchors.fill: parent
 
             onCurrentIndexChanged: {
-                layoutsCollectionSettings.currentIndex = currentIndex;
+                if (stackLayout.initialized && !rootWindow.currentIndexCliOverride && currentIndex >= 0) {
+                    layoutsCollectionSettings.currentIndex = currentIndex;
+                }
                 if (carouselTimer.running) {
                     carouselTimer.restart();
                 }
@@ -266,37 +345,44 @@ ApplicationWindow {
                     focus: true
                 }
             }
+        }
 
-            Timer {
-                id: carouselTimer
+        Timer {
+            id: carouselTimer
 
-                repeat: true
-                interval: presetsSettings.carouselInterval
-                running: presetsSettings.carouselRunning && !paused
+            repeat: true
+            interval: presetsSettings.carouselInterval
+            running: presetsSettings.carouselRunning && !paused && layoutsCollectionModel.count > 1
 
-                property bool paused: false
+            property bool paused: false
 
-                onTriggered: {
-                    // Scrolling carousel to right
-                    if (stackLayout.currentIndex < layoutsCollectionModel.count - 1) {
-                        ++stackLayout.currentIndex
-                    } else {
-                        stackLayout.currentIndex = 0;
-                    }
+            onTriggered: {
+                // Scrolling carousel to right
+                if (stackLayout.currentIndex < layoutsCollectionModel.count - 1) {
+                    ++stackLayout.currentIndex
+                } else {
+                    stackLayout.currentIndex = 0;
                 }
             }
         }
 
         PresetIndicator {
+            id: presetIndicator
             visible: layoutsCollectionSettings.presetIndicator && stackLayout.count > 1
             count: stackLayout.count
             currentIndex: stackLayout.currentIndex
             carouselState: presetsSettings.carouselRunning ? (carouselTimer.paused ? PresetIndicator.Paused : PresetIndicator.Running) : PresetIndicator.Disabled
             anchors.bottom: parent.bottom
+            anchors.bottomMargin: 8
             anchors.horizontalCenter: parent.horizontalCenter
 
-            onCurrentIndexChanged: stackLayout.currentIndex = currentIndex
-            onCarouselControlClicked: carouselTimer.paused = (carouselState === PresetIndicator.Running ? true : false)
+            onCurrentIndexChanged: {
+                if (currentIndex !== stackLayout.currentIndex) {
+                    stackLayout.currentIndex = currentIndex;
+                }
+                currentIndex = Qt.binding(function() { return stackLayout.currentIndex; });
+            }
+            onCarouselControlClicked: carouselTimer.paused = (carouselState === PresetIndicator.Running)
         }
     }
 
@@ -341,7 +427,7 @@ ApplicationWindow {
 
         autoHide: rootWindow.activeFocusItem != null && // Disabled when ApplicationWindow is't active
                   !settingsDialog.visible &&
-                  (sideBarLoader.status === Loader.Null || sideBarLoader.item.state === SideBar.Compact) &&
+                  (sideBarLoader.status !== Loader.Ready || !sideBarLoader.item || sideBarLoader.item.state === SideBar.Compact) &&
                   Context.config.fullScreen && viewSettings.hideCursorWhenFullScreen
         autoHideTimeout: 3000
         anchors.fill: parent

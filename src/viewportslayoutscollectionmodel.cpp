@@ -1,5 +1,7 @@
 #include "viewportslayoutscollectionmodel.h"
 
+#include <utility>
+
 ViewportsLayoutsCollectionModel::ViewportsLayoutsCollectionModel(QObject *parent) : QAbstractListModel(parent)
 {
     connect(this, &ViewportsLayoutsCollectionModel::countChanged, this, &ViewportsLayoutsCollectionModel::changed);
@@ -7,7 +9,7 @@ ViewportsLayoutsCollectionModel::ViewportsLayoutsCollectionModel(QObject *parent
 
 QVariant ViewportsLayoutsCollectionModel::data(const QModelIndex &index, int role) const
 {
-    if (!hasIndex(index.row(), index.column()) || role != LayoutModel) {
+    if (!hasIndex(index.row(), index.column(), index.parent()) || role != LayoutModel) {
         return QVariant();
     }
 
@@ -33,24 +35,29 @@ int ViewportsLayoutsCollectionModel::rowCount(const QModelIndex &parent) const
 
 ViewportsLayoutModel *ViewportsLayoutsCollectionModel::set(int index, ViewportsLayoutModel *p)
 {
-    if (p == get(index)) {
+    if (index < 0 || index >= m_models.size() || p == nullptr) {
+        return nullptr;
+    }
+
+    if (p == m_models[index]) {
         return p;
     }
 
-    if (index >= 0 && index < m_models.size()) {
-        auto *old = m_models[index];
-        if (old && old->parent() == this) {
-            old->disconnect(this);
+    auto *old = m_models[index];
+    if (old) {
+        disconnect(old, &ViewportsLayoutModel::changed, this, &ViewportsLayoutsCollectionModel::changed);
+        if (old->parent() == this) {
             old->deleteLater();
         }
-        m_models[index] = p;
-        if (p) {
-            connect(p, &ViewportsLayoutModel::changed, this, &ViewportsLayoutsCollectionModel::changed, Qt::UniqueConnection);
-        }
-
-        QModelIndex modelIndex = QAbstractListModel::index(index, 0);
-        emit dataChanged(modelIndex, modelIndex);
     }
+    if (p->parent() == nullptr) {
+        p->setParent(this);
+    }
+    m_models[index] = p;
+    connect(p, &ViewportsLayoutModel::changed, this, &ViewportsLayoutsCollectionModel::changed, Qt::UniqueConnection);
+
+    const QModelIndex modelIndex = QAbstractListModel::index(index, 0);
+    emit dataChanged(modelIndex, modelIndex);
 
     return p;
 }
@@ -62,9 +69,11 @@ void ViewportsLayoutsCollectionModel::clear()
     }
     beginResetModel();
     for (auto *model : std::as_const(m_models)) {
-        if (model && model->parent() == this) {
-            model->disconnect(this);
-            model->deleteLater();
+        if (model) {
+            disconnect(model, &ViewportsLayoutModel::changed, this, &ViewportsLayoutsCollectionModel::changed);
+            if (model->parent() == this) {
+                model->deleteLater();
+            }
         }
     }
     m_models.clear();
@@ -75,41 +84,42 @@ void ViewportsLayoutsCollectionModel::clear()
 
 ViewportsLayoutModel *ViewportsLayoutsCollectionModel::insert(int index, ViewportsLayoutModel *p)
 {
-    if (index >= 0 && index <= m_models.size()) {
-        QQmlEngine *engine = qmlEngine(this);
+    if (index < 0 || index > m_models.size()) {
+        return nullptr;
+    }
 
-        Q_ASSERT(engine != nullptr);
-
-        beginInsertRows(QModelIndex(), index, index);
-
-        if (p == nullptr) {
-            p = new ViewportsLayoutModel(this);
+    if (p == nullptr) {
+        p = new ViewportsLayoutModel(this);
+        if (QQmlEngine *engine = qmlEngine(this)) {
             QQmlEngine::setContextForObject(p, engine->rootContext());
         }
-
-        Q_ASSERT(p != nullptr);
-
-        m_models.insert(index, p);
-        connect(p, &ViewportsLayoutModel::changed, this, &ViewportsLayoutsCollectionModel::changed);
-        endInsertRows();
-
-        emit countChanged(m_models.size());
+    } else if (p->parent() == nullptr) {
+        p->setParent(this);
     }
+
+    beginInsertRows(QModelIndex(), index, index);
+    m_models.insert(index, p);
+    connect(p, &ViewportsLayoutModel::changed, this, &ViewportsLayoutsCollectionModel::changed, Qt::UniqueConnection);
+    endInsertRows();
+
+    emit countChanged(m_models.size());
 
     return p;
 }
 
 void ViewportsLayoutsCollectionModel::remove(int index, int count)
 {
-    if (index < 0 || count <= 0 || index + count > m_models.size()) {
+    if (index < 0 || count <= 0 || index >= m_models.size() || count > m_models.size() - index) {
         return;
     }
 
     beginRemoveRows(QModelIndex(), index, index + count - 1);
     for (int i = index; i < index + count; ++i) {
-        if (m_models[i] && m_models[i]->parent() == this) {
-            m_models[i]->disconnect(this);
-            m_models[i]->deleteLater();
+        if (m_models[i]) {
+            disconnect(m_models[i], &ViewportsLayoutModel::changed, this, &ViewportsLayoutsCollectionModel::changed);
+            if (m_models[i]->parent() == this) {
+                m_models[i]->deleteLater();
+            }
         }
     }
     m_models.remove(index, count);
@@ -120,13 +130,27 @@ void ViewportsLayoutsCollectionModel::remove(int index, int count)
 
 void ViewportsLayoutsCollectionModel::resize(int count)
 {
-    if (count > m_models.size()) {
-        while (count - m_models.size() > 0) {
-            append();
-        }
+    if (count < 0) {
+        return;
     }
 
-    if (count < m_models.size()) {
+    if (count > m_models.size()) {
+        const int first = m_models.size();
+        const int last = count - 1;
+        QQmlEngine *engine = qmlEngine(this);
+        beginInsertRows(QModelIndex(), first, last);
+        m_models.reserve(count);
+        for (int i = first; i <= last; ++i) {
+            auto *p = new ViewportsLayoutModel(this);
+            if (engine) {
+                QQmlEngine::setContextForObject(p, engine->rootContext());
+            }
+            m_models.append(p);
+            connect(p, &ViewportsLayoutModel::changed, this, &ViewportsLayoutsCollectionModel::changed, Qt::UniqueConnection);
+        }
+        endInsertRows();
+        emit countChanged(m_models.size());
+    } else if (count < m_models.size()) {
         remove(count, m_models.size() - count);
     }
 }
@@ -138,7 +162,9 @@ void ViewportsLayoutsCollectionModel::fromJSValue(const QVariantList &models)
     }
 
     for (int i = 0; i < m_models.size(); ++i) {
-        get(i)->fromJSValue(models.at(i).toMap());
+        if (auto *layoutModel = get(i)) {
+            layoutModel->fromJSValue(models.at(i).toMap());
+        }
     }
 }
 
@@ -147,8 +173,9 @@ QVariantList ViewportsLayoutsCollectionModel::toJSValue() const
     QVariantList collection;
 
     for (int i = 0; i < m_models.size(); ++i) {
-         QVariantMap model = qobject_cast<ViewportsLayoutModel*>(get(i))->toJSValue();
-         collection.append(model);
+        if (auto *layoutModel = get(i)) {
+            collection.append(layoutModel->toJSValue());
+        }
     }
 
     return collection;

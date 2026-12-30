@@ -6,11 +6,10 @@ extern "C" {
 #include <libavformat/avformat.h>
 }
 
+#include <string>
+
 #if defined(__GNUG__)
 #include <cxxabi.h>
-#endif
-#if defined(_WIN32)
-#include <malloc.h>
 #endif
 
 #include <QLoggingCategory>
@@ -25,9 +24,13 @@ extern "C" {
 #define FFMPEG_ALIGNMENT (av_cpu_max_align())
 #define QMLAV_NUM_DATA_POINTERS (4)
 
+inline QString qmlav_err2str(int errnum)
+{
+    char errbuf[AV_ERROR_MAX_STRING_SIZE] = {};
+    return QString::fromUtf8(av_make_error_string(errbuf, sizeof(errbuf), errnum));
+}
 #undef av_err2str
-#define av_err2str(errnum) \
-    av_make_error_string(static_cast<char *>(alloca(AV_ERROR_MAX_STRING_SIZE)), AV_ERROR_MAX_STRING_SIZE, errnum)
+#define av_err2str(errnum) qmlav_err2str(errnum)
 
 // FIXME: Deprecated since Qt 6.4 and later (Use built-in QMap::asKeyValueRange())
 // https://stackoverflow.com/questions/8517853/iterating-over-a-qmap-with-for/77994379#77994379
@@ -134,7 +137,7 @@ public:
     AVSmartPtr(AVSmartPtr &&other) noexcept : m_ref(other.m_ref) {
         other.m_ref = nullptr;
     }
-    virtual ~AVSmartPtr() {
+    ~AVSmartPtr() {
         if (m_ref) {
             av_free(&m_ref);
         }
@@ -154,7 +157,7 @@ public:
         }
     }
 
-    explicit operator bool() const noexcept { return m_ref && m_ref->data; }
+    explicit operator bool() const noexcept { return m_ref && av_has_data(m_ref); }
     operator T *() const noexcept { return m_ref; }
     T *operator->() const noexcept { return m_ref; }
     T &operator*() const noexcept { return *m_ref; }
@@ -190,6 +193,7 @@ public:
     static void av_unref(T *ref);
     static void av_move_ref(T *dst, T *src);
     static void av_free(T **ref);
+    static bool av_has_data(const T *ref) noexcept;
 
 private:
     T *m_ref;
@@ -201,6 +205,7 @@ template<> inline void AVSmartPtr<AVPacket>::av_ref(AVPacket *dst, AVPacket *src
 template<> inline void AVSmartPtr<AVPacket>::av_unref(AVPacket *ref) { av_packet_unref(ref); }
 template<> inline void AVSmartPtr<AVPacket>::av_move_ref(AVPacket *dst, AVPacket *src) { av_packet_move_ref(dst, src); }
 template<> inline void AVSmartPtr<AVPacket>::av_free(AVPacket **ref) { av_packet_free(ref); }
+template<> inline bool AVSmartPtr<AVPacket>::av_has_data(const AVPacket *ref) noexcept { return ref->data != nullptr; }
 
 using AVFramePtr = AVSmartPtr<AVFrame>;
 template<> inline AVFrame *AVSmartPtr<AVFrame>::av_alloc() { return av_frame_alloc(); }
@@ -208,6 +213,9 @@ template<> inline void AVSmartPtr<AVFrame>::av_ref(AVFrame *dst, AVFrame *src) {
 template<> inline void AVSmartPtr<AVFrame>::av_unref(AVFrame *ref) { av_frame_unref(ref); }
 template<> inline void AVSmartPtr<AVFrame>::av_move_ref(AVFrame *dst, AVFrame *src) { av_frame_move_ref(dst, src); }
 template<> inline void AVSmartPtr<AVFrame>::av_free(AVFrame **ref) { av_frame_free(ref); }
+template<> inline bool AVSmartPtr<AVFrame>::av_has_data(const AVFrame *ref) noexcept {
+    return ref->data[0] != nullptr || ref->data[1] != nullptr || ref->data[2] != nullptr || ref->data[3] != nullptr;
+}
 
 namespace QmlAV
 {
@@ -224,6 +232,32 @@ inline QTextStream &Hex(QTextStream &s) {
 #else
     return Qt::hex(s);
 #endif
+}
+
+// Removes "name" from an FFmpeg flags string (e.g. "low_delay", "+low_delay+gray", "gray-unaligned").
+// Only additions of the flag are removed; an explicit "-name" is kept as is.
+inline std::string removeFlag(const std::string &flags, const std::string &name, bool &removed)
+{
+    std::string kept;
+    size_t begin = 0;
+    while (begin < flags.size()) {
+        size_t end = flags.find_first_of("+-", begin + 1);
+        if (end == std::string::npos) {
+            end = flags.size();
+        }
+
+        std::string token = flags.substr(begin, end - begin);
+        bool hasSign = token[0] == '+' || token[0] == '-';
+        if ((hasSign ? token.substr(1) : token) == name && token[0] != '-') {
+            removed = true;
+        } else if (token != "+" && token != "-") {
+            kept += token;
+        }
+
+        begin = end;
+    }
+
+    return kept;
 }
 }
 
@@ -311,15 +345,19 @@ public:
     // Logging tools
     static QLoggingCategory &loggingCategory() { return m_loggingCategory; }
     template<typename T>
-    static QString rttiTypeName([[maybe_unused]] const T &type) {
+    static const QString &rttiTypeName([[maybe_unused]] const T &type) {
+        static const QString name = []() -> QString {
 #if defined(__GNUG__)
-        char *n = abi::__cxa_demangle(typeid(T).name(), nullptr, nullptr, nullptr);
-        QString ret(n);
-        free(n);
-        return ret;
+            int status = 0;
+            char *n = abi::__cxa_demangle(typeid(T).name(), nullptr, nullptr, &status);
+            QString ret = (status == 0 && n) ? QString::fromLatin1(n) : QString::fromLatin1(typeid(T).name());
+            free(n);
+            return ret;
 #else
-        return QString::fromLatin1(typeid(T).name());
+            return QString::fromLatin1(typeid(T).name());
 #endif
+        }();
+        return name;
     }
     template<typename T>
     static QString logPrefix(const T *sender) {
@@ -334,7 +372,9 @@ private:
     static QLoggingCategory m_loggingCategory;
 };
 
-#define logDebug() QmlAVUtils::log(this, QMessageLogger(QT_MESSAGELOG_FILE, QT_MESSAGELOG_LINE, QT_MESSAGELOG_FUNC).debug(QmlAVUtils::loggingCategory()))
+#define logDebug() \
+    for (bool qmlav_dbg_enabled_ = QmlAVUtils::loggingCategory().isDebugEnabled(); qmlav_dbg_enabled_; qmlav_dbg_enabled_ = false) \
+        QmlAVUtils::log(this, QMessageLogger(QT_MESSAGELOG_FILE, QT_MESSAGELOG_LINE, QT_MESSAGELOG_FUNC).debug(QmlAVUtils::loggingCategory()))
 #define logInfo() QmlAVUtils::log(this, QMessageLogger(QT_MESSAGELOG_FILE, QT_MESSAGELOG_LINE, QT_MESSAGELOG_FUNC).info(QmlAVUtils::loggingCategory()))
 #define logWarning() QmlAVUtils::log(this, QMessageLogger(QT_MESSAGELOG_FILE, QT_MESSAGELOG_LINE, QT_MESSAGELOG_FUNC).warning(QmlAVUtils::loggingCategory()))
 #define logCritical() QmlAVUtils::log(this, QMessageLogger(QT_MESSAGELOG_FILE, QT_MESSAGELOG_LINE, QT_MESSAGELOG_FUNC).critical(QmlAVUtils::loggingCategory()))

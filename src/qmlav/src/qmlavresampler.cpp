@@ -28,8 +28,15 @@ QmlAVResampler::~QmlAVResampler()
  */
 size_t QmlAVResampler::convert(uint8_t **dstBuffer, const QmlAVAudioFrame &srcFrame, double compensationFactor)
 {
+    if (!dstBuffer) {
+        return 0;
+    }
+
     int channels = srcFrame.channelCount();
     AVSampleFormat outSampleFormat = srcFrame.sampleFormat();
+    if (channels <= 0 || srcFrame.sampleRate() <= 0 || outSampleFormat == AV_SAMPLE_FMT_NONE) {
+        return 0;
+    }
 
     if (initCachedContext(srcFrame)) {
         int srcDistance = srcFrame.sampleRate() * 1; // 1 sec.
@@ -53,7 +60,14 @@ size_t QmlAVResampler::convert(uint8_t **dstBuffer, const QmlAVAudioFrame &srcFr
         // NOTE: The Swr context must be set with swr_set_compensation() before calling this method,
         // especially when compensating with increase.
         int outSamples = swr_get_out_samples(m_swrCtx, srcFrame.avFrame()->nb_samples);
-        av_samples_alloc(dstBuffer, NULL, channels, outSamples, outSampleFormat, 0);
+        if (outSamples <= 0) {
+            return 0;
+        }
+        int allocRet = av_samples_alloc(dstBuffer, NULL, channels, outSamples, outSampleFormat, 0);
+        if (allocRet < 0) {
+            logWarning() << QString("Unable allocate audio sample buffer: \"%1\" (%2)").arg(av_err2str(allocRet)).arg(allocRet);
+            return 0;
+        }
 
         auto samples = swr_convert(m_swrCtx,
                                    dstBuffer,
@@ -61,8 +75,9 @@ size_t QmlAVResampler::convert(uint8_t **dstBuffer, const QmlAVAudioFrame &srcFr
                                    const_cast<const uint8_t**>(srcFrame.avFrame()->extended_data),
                                    srcFrame.avFrame()->nb_samples);
         if (samples > 0) {
-            return samples * channels * av_get_bytes_per_sample(outSampleFormat);
+            return static_cast<size_t>(samples) * channels * av_get_bytes_per_sample(outSampleFormat);
         }
+        av_freep(dstBuffer);
     }
 
     return 0;
@@ -99,14 +114,19 @@ bool QmlAVResampler::initCachedContext(const QmlAVAudioFrame &srcFrame)
                                       inSampleRate,
                                       0, nullptr);
 #else
-        swr_alloc_set_opts2(&m_swrCtx,
-                            &channelLayout,
-                            outSampleFormat,
-                            outSampleRate,
-                            &channelLayout,
-                            inSampleFormat,
-                            inSampleRate,
-                            0, nullptr);
+        int optsRet = swr_alloc_set_opts2(&m_swrCtx,
+                                          &channelLayout,
+                                          outSampleFormat,
+                                          outSampleRate,
+                                          &channelLayout,
+                                          inSampleFormat,
+                                          inSampleRate,
+                                          0, nullptr);
+        if (optsRet < 0) {
+            logWarning() << QString("Unable configure SwrContext context: \"%1\" (%2)").arg(av_err2str(optsRet)).arg(optsRet);
+            swr_free(&m_swrCtx);
+            return false;
+        }
 #endif
         if (!m_swrCtx) {
             logWarning() << QString("Unable allocate SwrContext context");
@@ -116,13 +136,17 @@ bool QmlAVResampler::initCachedContext(const QmlAVAudioFrame &srcFrame)
         int ret = swr_init(m_swrCtx);
         if (ret < 0) {
             logWarning() << QString("Unable initialize SwrContext context: \"%1\" (%2)").arg(av_err2str(ret)).arg(ret);
+            swr_free(&m_swrCtx);
             return false;
         }
 
 #if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(57, 24, 100)
         av_channel_layout_uninit(&m_channelLayout);
 #endif
-        if (av_channel_layout_copy(&m_channelLayout, &channelLayout) < 0) {
+        int copyRet = av_channel_layout_copy(&m_channelLayout, &channelLayout);
+        if (copyRet < 0) {
+            logWarning() << QString("Unable copy channel layout: \"%1\" (%2)").arg(av_err2str(copyRet)).arg(copyRet);
+            swr_free(&m_swrCtx);
             return false;
         }
         m_inSampleFormat = inSampleFormat;

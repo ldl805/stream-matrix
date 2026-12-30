@@ -13,9 +13,11 @@ public:
         : QObject{parent}
         , m_clipboard(QGuiApplication::clipboard()) { }
 
-    Q_INVOKABLE QString text() const { return m_clipboard->text(); }
+    Q_INVOKABLE QString text() const { return m_clipboard ? m_clipboard->text() : QString(); }
     Q_INVOKABLE void setText(const QString &text) {
-        m_clipboard->setText(text);
+        if (m_clipboard) {
+            m_clipboard->setText(text);
+        }
     }
 
 private:

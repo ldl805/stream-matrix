@@ -4,6 +4,7 @@
 #include <QQmlParserStatus>
 #include <QMetaEnum>
 #include <QEvent>
+#include <QPointer>
 
 #include "qmlavpropertyhelpers.h"
 
@@ -28,7 +29,10 @@ public:
     explicit EventFilter(QObject *parent = nullptr);
 
     void classBegin() override { }
-    void componentComplete() override { installEventFilter(); }
+    void componentComplete() override {
+        m_componentComplete = true;
+        installEventFilter();
+    }
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 signals:
@@ -40,8 +44,9 @@ protected:
 
 private:
     static QMetaEnum m_metaEnum;
-    QObject *m_watched;
+    QPointer<QObject> m_watched;
     std::vector<QEvent::Type> m_events;
+    bool m_componentComplete = false;
 };
 
 #endif // EVENTFILTER_H

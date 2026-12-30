@@ -17,18 +17,18 @@ QmlAVDemuxer::~QmlAVDemuxer()
 {
     m_interruptCallback.requestAVInterrupt();
 
-    // 1. First interrupt decoders without waiting so their packet queues (which might be full
-    // and blocking m_demuxerThread in enqueue()) wake up waiting producer threads immediately.
+    // 1. Interrupt decoder packet queues (without touching QmlAVDecoder::m_thread) so any
+    // blocked enqueue() in m_demuxerThread wakes up immediately with no race on m_thread.
     if (m_context) {
         if (m_context->videoDecoder) {
-            m_context->videoDecoder->requestInterrupt(false);
+            m_context->videoDecoder->interruptQueue();
         }
         if (m_context->audioDecoder) {
-            m_context->audioDecoder->requestInterrupt(false);
+            m_context->audioDecoder->interruptQueue();
         }
     }
 
-    // 2. Interrupt and wait for loader and demuxer threads
+    // 2. Interrupt and wait for loader and demuxer threads before touching decoder threads
     m_loaderThread.requestInterrupt(true);
     m_demuxerThread.requestInterrupt(true);
 
@@ -45,6 +45,7 @@ QmlAVDemuxer::~QmlAVDemuxer()
         if (m_context->audioDecoder) {
             m_context->audioDecoder->requestInterrupt(true);
         }
+        m_context->demuxer = nullptr;
     }
 }
 
@@ -102,7 +103,8 @@ void QmlAVDemuxer::load(const QUrl &url, const QmlAVOptions &avOptions)
         AVDictionaryPtr dict = static_cast<AVDictionaryPtr>(avOptions);
 
         if (m_context->clock.realTime) {
-            if (url.scheme() == "rtsp") {
+            if (url.scheme().compare(QLatin1String("rtsp"), Qt::CaseInsensitive) == 0 ||
+                url.scheme().compare(QLatin1String("rtsps"), Qt::CaseInsensitive) == 0) {
                 if (!dict.get("rtsp_transport").has_value()) {
                     dict.set("rtsp_transport", "tcp");
                 }
@@ -124,8 +126,16 @@ void QmlAVDemuxer::load(const QUrl &url, const QmlAVOptions &avOptions)
             }
             // Defer nobuffer until after avformat_find_stream_info() so the initial IDR keyframe
             // read during probing is retained in the packet buffer for instant first-frame decode.
-            if (auto fflags = dict.get("fflags"); fflags.has_value() && *fflags == "nobuffer") {
-                dict.remove("fflags");
+            if (auto fflags = dict.get("fflags"); fflags.has_value()) {
+                bool removed = false;
+                std::string kept = QmlAV::removeFlag(*fflags, "nobuffer", removed);
+                if (removed) {
+                    if (kept.empty()) {
+                        dict.remove("fflags");
+                    } else {
+                        dict.replace("fflags", kept);
+                    }
+                }
             }
         }
 
@@ -198,19 +208,27 @@ void QmlAVDemuxer::start()
         return QmlAVLoopController::Break;
     };
 
+    bool loaderWaited = false;
+    int videoIdx = -1;
+    int audioIdx = -1;
     m_demuxerThread = QmlAVThread::loop([=]() mutable -> QmlAVLoopController {
         int ret;
         AVPacketPtr avPacket;
 
-        m_loaderThread.waitForFinished();
+        if (!loaderWaited) {
+            m_loaderThread.waitForFinished();
+            loaderWaited = true;
 
-        if (!isLoaded()) {
-            return stop();
+            if (!isLoaded()) {
+                return stop();
+            }
+
+            videoIdx = m_context->videoDecoder->streamIndex();
+            audioIdx = m_context->audioDecoder->streamIndex();
         }
 
         // Dynamically toggle AVDISCARD_ALL on the audio stream when muted so FFmpeg
         // skips demuxing audio RTP packets altogether for muted viewports.
-        int audioIdx = m_context->audioDecoder->streamIndex();
         if (audioIdx >= 0 && audioIdx < static_cast<int>(m_context->avFormatCtx->nb_streams)) {
             bool audioOn = m_audioEnabled.load(std::memory_order_relaxed);
             AVDiscard targetDiscard = audioOn ? AVDISCARD_DEFAULT : AVDISCARD_ALL;
@@ -232,8 +250,14 @@ void QmlAVDemuxer::start()
 
             if (ret == AVERROR_EOF) {
                 if (!m_context->clock.realTime) {
-                    m_context->videoDecoder->waitForEmptyPacketQueue();
-                    m_context->audioDecoder->waitForEmptyPacketQueue();
+                    if (m_context->videoDecoder->isOpen()) {
+                        m_context->videoDecoder->decodeAVPacket(AVPacketPtr());
+                        m_context->videoDecoder->waitForEmptyPacketQueue();
+                    }
+                    if (m_context->audioDecoder->isOpen() && m_context->audioDecoder->isRunning()) {
+                        m_context->audioDecoder->decodeAVPacket(AVPacketPtr());
+                        m_context->audioDecoder->waitForEmptyPacketQueue();
+                    }
                 }
 
                 logInfo() << "End of media";
@@ -256,7 +280,7 @@ void QmlAVDemuxer::start()
             m_bytesReadSinceLastCheck.fetch_add(avPacket->size, std::memory_order_relaxed);
         }
 
-        if (avPacket->stream_index == m_context->videoDecoder->streamIndex()) {
+        if (avPacket->stream_index == videoIdx) {
             if (!m_context->videoDecoder->decodeAVPacket(std::move(avPacket))) {
                 return stop();
             }
@@ -274,11 +298,15 @@ void QmlAVDemuxer::start()
 
 int64_t QmlAVDemuxer::startTime() const
 {
-    if (m_context->clock.startTime == 0) {
-        m_context->clock.startTime = QmlAVDecoder::Clock::now();
+    int64_t t = m_context->clock.startTime.load(std::memory_order_acquire);
+    if (t == 0) {
+        int64_t now = QmlAVDecoder::Clock::now();
+        if (m_context->clock.startTime.compare_exchange_strong(t, now, std::memory_order_acq_rel, std::memory_order_acquire)) {
+            return now;
+        }
     }
 
-    return m_context->clock.startTime;
+    return t;
 }
 
 QVariantMap QmlAVDemuxer::stat() const
@@ -344,11 +372,13 @@ bool QmlAVDemuxer::isHWAccelerated() const
 
 bool QmlAVDemuxer::isRealTime(QUrl url) const
 {
-    if (url.scheme() == "rtp"
-            || url.scheme() == "srtp"
-            || url.scheme().startsWith("rtmp") // rtmp{, e, s, t, te, ts}
-            || url.scheme() == "rtsp"
-            || url.scheme() == "udp") {
+    const QString scheme = url.scheme().toLower();
+    if (scheme == "rtp"
+            || scheme == "srtp"
+            || scheme.startsWith("rtmp") // rtmp{, e, s, t, te, ts}
+            || scheme == "rtsp"
+            || scheme == "rtsps"
+            || scheme == "udp") {
         return true;
     }
 

@@ -152,7 +152,7 @@ public:
 
     virtual QmlAVLoopController invoke() override final {
         if constexpr (__Super::isLoopCtrlResult()) {
-            if (m_retrying || m_argsQueue->takeFront(m_currentArgs)) {
+            if (m_retrying || m_argsQueue->takeFront(m_currentArgs, m_currentGen)) {
                 if (m_argsQueue->isInterrupted()) {
                     m_retrying = false;
                     return QmlAVLoopController::Break;
@@ -162,7 +162,7 @@ public:
                     m_retrying = true;
                 } else {
                     m_retrying = false;
-                    m_argsQueue->dequeue();
+                    m_argsQueue->dequeueIfGen(m_currentGen);
                 }
                 return ctrl;
             }
@@ -190,6 +190,7 @@ public:
 private:
     std::shared_ptr<ArgsQueue> m_argsQueue;
     typename __Super::ArgsTuple m_currentArgs{};
+    uint64_t m_currentGen = 0;
     bool m_retrying = false;
 };
 

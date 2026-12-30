@@ -24,7 +24,7 @@ QmlAVDecoder::QmlAVDecoder(QmlAVMediaContextHolder *context, Type type)
     : m_avCodecCtx(nullptr)
     , m_type(type)
     , m_context(context)
-    , m_avStream(nullptr)
+    , m_streamIndex(-1)
     , m_threadTask(&QmlAVDecoder::worker)
 {
     qRegisterMetaType<std::shared_ptr<QmlAVFrame>>();
@@ -34,41 +34,23 @@ QmlAVDecoder::QmlAVDecoder(QmlAVMediaContextHolder *context, Type type)
 
 QmlAVDecoder::~QmlAVDecoder()
 {
-    m_thread.requestInterrupt(true);
+    requestInterrupt(true);
+    m_scratchFrame.unref();
     avcodec_free_context(&m_avCodecCtx);
 }
 
-// Removes "name" from an FFmpeg flags string (e.g. "low_delay", "+low_delay+gray", "gray-unaligned").
-// Only additions of the flag are removed; an explicit "-name" is kept as is.
-static std::string removeFlag(const std::string &flags, const std::string &name, bool &removed)
+void QmlAVDecoder::requestInterrupt(bool wait)
 {
-    std::string kept;
-    size_t begin = 0;
-    while (begin < flags.size()) {
-        size_t end = flags.find_first_of("+-", begin + 1);
-        if (end == std::string::npos) {
-            end = flags.size();
-        }
-
-        std::string token = flags.substr(begin, end - begin);
-        bool hasSign = token[0] == '+' || token[0] == '-';
-        if ((hasSign ? token.substr(1) : token) == name && token[0] != '-') {
-            removed = true;
-        } else if (token != "+" && token != "-") {
-            kept += token;
-        }
-
-        begin = end;
-    }
-
-    return kept;
+    m_threadTask.argsQueue()->requestInterrupt();
+    std::lock_guard<std::mutex> lock(m_threadMutex);
+    m_thread.requestInterrupt(wait);
 }
 
 bool QmlAVDecoder::open(const AVStream *avStream, const QmlAVOptions &avOptions)
 {
     int ret;
 
-    if (m_avCodecCtx) {
+    if (!avStream || m_avCodecCtx) {
         return false;
     }
 
@@ -106,34 +88,67 @@ bool QmlAVDecoder::open(const AVStream *avStream, const QmlAVOptions &avOptions)
             m_avCodecCtx->thread_count = 1;
         }
 
-        AVDictionaryPtr opts = static_cast<AVDictionaryPtr>(avOptions);
-
-        if (m_type == TypeVideo) {
-            // NOTE: FFmpeg silently disables frame threading when AV_CODEC_FLAG_LOW_DELAY is set
-            // (see validate_thread_parameters() in libavcodec/pthread.c). Most IP cameras send a single
-            // slice per frame, so slice threading alone leaves decoding on one core. Frame threading costs
-            // (threads - 1) frames of latency, which is a good trade for smooth playback on the Pi.
-            // Users can still force the old behaviour with "-threads 1 -flags low_delay".
-            auto threads = opts.get("threads");
-            bool singleThreaded = threads.has_value() && *threads == "1";
-            if (!singleThreaded) {
-                if (auto flags = opts.get("flags"); flags.has_value()) {
-                    bool removed = false;
-                    std::string kept = removeFlag(*flags, "low_delay", removed);
-                    if (removed) {
-                        logInfo() << "Ignoring \"-flags low_delay\" for video: it disables frame-threaded decoding";
-                        if (kept.empty()) {
-                            opts.remove("flags");
-                        } else {
-                            opts.replace("flags", kept);
+        auto buildOpts = [&](bool logLowDelay) {
+            AVDictionaryPtr o = static_cast<AVDictionaryPtr>(avOptions);
+            if (m_type == TypeVideo) {
+                // NOTE: FFmpeg silently disables frame threading when AV_CODEC_FLAG_LOW_DELAY is set
+                // (see validate_thread_parameters() in libavcodec/pthread.c). Most IP cameras send a single
+                // slice per frame, so slice threading alone leaves decoding on one core. Frame threading costs
+                // (threads - 1) frames of latency, which is a good trade for smooth playback on the Pi.
+                // Users can still force the old behaviour with "-threads 1 -flags low_delay".
+                auto threads = o.get("threads");
+                bool singleThreaded = threads.has_value() && *threads == "1";
+                if (!singleThreaded) {
+                    if (auto flags = o.get("flags"); flags.has_value()) {
+                        bool removed = false;
+                        std::string kept = QmlAV::removeFlag(*flags, "low_delay", removed);
+                        if (removed) {
+                            if (logLowDelay) {
+                                logInfo() << "Ignoring \"-flags low_delay\" for video: it disables frame-threaded decoding";
+                            }
+                            if (kept.empty()) {
+                                o.remove("flags");
+                            } else {
+                                o.replace("flags", kept);
+                            }
                         }
                     }
                 }
             }
-        }
+            return o;
+        };
 
+        AVDictionaryPtr opts = buildOpts(true);
         ret = avcodec_open2(m_avCodecCtx, codec, opts);
-        if (ret  < 0) {
+        if (ret < 0 && m_type == TypeVideo && m_avCodecCtx->hw_device_ctx != nullptr) {
+            logWarning() << QString("Unable initialize HW codec context: \"%1\" (%2), retrying in software mode")
+                                .arg(av_err2str(ret)).arg(ret);
+            av_buffer_unref(&m_avCodecCtx->hw_device_ctx);
+            m_avCodecCtx->get_format = nullptr;
+            resetHWOutput();
+            avcodec_free_context(&m_avCodecCtx);
+
+            m_avCodecCtx = avcodec_alloc_context3(codec);
+            if (!m_avCodecCtx) {
+                logWarning() << "Unable allocate codec context for software fallback";
+                return false;
+            }
+            ret = avcodec_parameters_to_context(m_avCodecCtx, avStream->codecpar);
+            if (ret < 0) {
+                logWarning() << QString("Unable fill codec context for software fallback: \"%1\" (%2)").arg(av_err2str(ret)).arg(ret);
+                avcodec_free_context(&m_avCodecCtx);
+                return false;
+            }
+            m_avCodecCtx->thread_count = 2;
+            m_avCodecCtx->thread_type = FF_THREAD_SLICE | FF_THREAD_FRAME;
+            m_avCodecCtx->get_format = nullptr;
+            if (m_context && m_context->clock.realTime) {
+                m_avCodecCtx->flags2 |= AV_CODEC_FLAG2_FAST;
+            }
+            opts = buildOpts(false);
+            ret = avcodec_open2(m_avCodecCtx, codec, opts);
+        }
+        if (ret < 0) {
             logWarning() << QString("Unable initialize codec context: \"%1\" (%2)").arg(av_err2str(ret)).arg(ret);
             avcodec_free_context(&m_avCodecCtx);
             return false;
@@ -154,7 +169,7 @@ bool QmlAVDecoder::open(const AVStream *avStream, const QmlAVOptions &avOptions)
                              .arg(codec->name).arg(m_avCodecCtx->thread_count).arg(mode);
         }
 
-        m_avStream = avStream;
+        m_streamIndex = avStream->index;
         m_timeBase = avStream->time_base;
         m_startTime = avStream->start_time;
         if (avStream->codecpar) {
@@ -166,7 +181,10 @@ bool QmlAVDecoder::open(const AVStream *avStream, const QmlAVOptions &avOptions)
 
         // Start video decoder worker immediately; audio worker starts lazily on first unmuted packet
         if (m_type == TypeVideo) {
-            m_thread = m_threadTask.getLiveController();
+            std::lock_guard<std::mutex> lock(m_threadMutex);
+            if (!m_threadTask.argsQueue()->isInterrupted()) {
+                m_thread = m_threadTask.getLiveController();
+            }
         }
 
         return true;
@@ -188,8 +206,14 @@ QString QmlAVDecoder::name() const
 bool QmlAVDecoder::decodeAVPacket(const AVPacketPtr &avPacket)
 {
     if (isOpen()) {
-        if (!m_thread.isRunning()) {
-            m_thread = m_threadTask.getLiveController();
+        {
+            std::lock_guard<std::mutex> lock(m_threadMutex);
+            if (m_threadTask.argsQueue()->isInterrupted()) {
+                return false;
+            }
+            if (!m_thread.isRunning()) {
+                m_thread = m_threadTask.getLiveController();
+            }
         }
         return m_threadTask(this, avPacket);
     }
@@ -200,8 +224,14 @@ bool QmlAVDecoder::decodeAVPacket(const AVPacketPtr &avPacket)
 bool QmlAVDecoder::decodeAVPacket(AVPacketPtr &&avPacket)
 {
     if (isOpen()) {
-        if (!m_thread.isRunning()) {
-            m_thread = m_threadTask.getLiveController();
+        {
+            std::lock_guard<std::mutex> lock(m_threadMutex);
+            if (m_threadTask.argsQueue()->isInterrupted()) {
+                return false;
+            }
+            if (!m_thread.isRunning()) {
+                m_thread = m_threadTask.getLiveController();
+            }
         }
         return m_threadTask(this, std::move(avPacket));
     }
@@ -213,26 +243,41 @@ QmlAVLoopController QmlAVDecoder::worker(const AVPacketPtr &avPacket)
 {
     assert(m_avCodecCtx);
 
+    if (!m_scratchFrame.get()) {
+        m_scratchFrame = AVFramePtr();
+        if (!m_scratchFrame.get()) {
+            return QmlAVLoopController::Continue;
+        }
+    }
+
     if (m_context && m_context->clock.realTime) {
         const int maxQueuedFrames = (m_type == TypeVideo) ? VIDEO_FRAMES_LIMIT : AUDIO_FRAMES_LIMIT;
+        auto dispatchFrame = [&]() {
+            if (frameQueueLength() < maxQueuedFrames) {
+                auto f = makeFrame(m_scratchFrame, m_context->shared_from_this());
+                m_scratchFrame.unref();
+                if (f && f->isValid()) {
+                    m_counters.framesDecoded++;
+                    if (m_context->demuxer) {
+                        m_context->demuxer->frameHandler(f);
+                    }
+                }
+            } else {
+                m_scratchFrame.unref();
+                m_counters.framesDiscarded++;
+                logDebug() << QString("Exceeding %1 frame queue limit (%2)").arg(typeName()).arg(maxQueuedFrames);
+            }
+        };
+
         // Real-time RTSP/network mode: send packet and immediately drain all ready frames
         int ret = avcodec_send_packet(m_avCodecCtx, avPacket);
         while (ret == AVERROR(EAGAIN)) {
             // Buffer full: drain ready frames first, then resend
-            AVFramePtr avFrame;
-            int r = avcodec_receive_frame(m_avCodecCtx, avFrame);
+            int r = avcodec_receive_frame(m_avCodecCtx, m_scratchFrame);
             if (r < 0) {
                 break;
             }
-            if (frameQueueLength() < maxQueuedFrames) {
-                auto f = makeFrame(avFrame, m_context->shared_from_this());
-                if (f && f->isValid()) {
-                    m_counters.framesDecoded++;
-                    m_context->demuxer->frameHandler(f);
-                }
-            } else {
-                m_counters.framesDiscarded++;
-            }
+            dispatchFrame();
             ret = avcodec_send_packet(m_avCodecCtx, avPacket);
         }
 
@@ -245,8 +290,7 @@ QmlAVLoopController QmlAVDecoder::worker(const AVPacketPtr &avPacket)
         }
 
         while (true) {
-            AVFramePtr avFrame;
-            int r = avcodec_receive_frame(m_avCodecCtx, avFrame);
+            int r = avcodec_receive_frame(m_avCodecCtx, m_scratchFrame);
             if (r == AVERROR(EAGAIN) || r == AVERROR_EOF) {
                 break;
             }
@@ -254,49 +298,53 @@ QmlAVLoopController QmlAVDecoder::worker(const AVPacketPtr &avPacket)
                 logWarning() << QString("Unable to read decoded frame: \"%1\" (%2)").arg(av_err2str(r)).arg(r);
                 break;
             }
-
-            if (frameQueueLength() < maxQueuedFrames) {
-                auto f = makeFrame(avFrame, m_context->shared_from_this());
-                if (f && f->isValid()) {
-                    m_counters.framesDecoded++;
-                    m_context->demuxer->frameHandler(f);
-                }
-            } else {
-                m_counters.framesDiscarded++;
-                logDebug() << QString("Exceeding %1 frame queue limit (%2)").arg(typeName()).arg(maxQueuedFrames);
-            }
+            dispatchFrame();
         }
 
         return QmlAVLoopController::Continue;
     }
 
     // Non-realtime mode (local files with presentation time sync)
-    AVFramePtr avFrame;
-    int ret = avcodec_receive_frame(m_avCodecCtx, avFrame);
+    int ret = avcodec_receive_frame(m_avCodecCtx, m_scratchFrame);
     if (ret < 0) {
         if (ret != AVERROR_EOF && ret != AVERROR(EAGAIN)) {
             logWarning() << QString("Unable to read decoded frame: \"%1\" (%2)").arg(av_err2str(ret)).arg(ret);
         }
-
-        ret = avcodec_send_packet(m_avCodecCtx, avPacket);
-        if (ret < 0) {
-            logWarning() << QString("Unable send packet to decoder: \"%1\" (%2)").arg(av_err2str(ret)).arg(ret);
-        } else {
-            m_counters.packetsDecoded++;
+        if (ret == AVERROR_EOF) {
+            return QmlAVLoopController::Continue;
         }
 
-        return QmlAVLoopController::Continue;
+        const AVPacket *pkt = avPacket ? avPacket.get() : nullptr;
+        ret = avcodec_send_packet(m_avCodecCtx, pkt);
+        if (ret < 0) {
+            if (ret != AVERROR_EOF) {
+                logWarning() << QString("Unable send packet to decoder: \"%1\" (%2)").arg(av_err2str(ret)).arg(ret);
+            }
+            return QmlAVLoopController::Continue;
+        }
+        if (pkt) {
+            m_counters.packetsDecoded++;
+            return QmlAVLoopController::Continue;
+        }
+        // Flush packet accepted: keep retrying until avcodec_receive_frame() returns AVERROR_EOF
+        return QmlAVLoopController::Retry;
     } else {
         if (m_frameQueueLimit.addValue(frameQueueLength())) {
-            auto f = makeFrame(avFrame, m_context->shared_from_this());
+            auto f = makeFrame(m_scratchFrame, m_context->shared_from_this());
+            m_scratchFrame.unref();
             if (f && f->isValid()) {
                 m_counters.framesDecoded++;
-                m_context->demuxer->frameHandler(f);
-
-                auto presentTime = m_context->demuxer->startTime() + f->pts() - f->startPts();
-                return QmlAVLoopController(QmlAVLoopController::Retry, presentTime - Clock::now());
+                if (m_context && m_context->demuxer) {
+                    m_context->demuxer->frameHandler(f);
+                    const int64_t framePts = f->pts();
+                    if (framePts != AV_NOPTS_VALUE) {
+                        auto presentTime = m_context->demuxer->startTime() + framePts - f->startPts();
+                        return QmlAVLoopController(QmlAVLoopController::Retry, presentTime - Clock::now());
+                    }
+                }
             }
         } else {
+            m_scratchFrame.unref();
             m_counters.framesDiscarded++;
             logDebug() << QString("Exceeding %1 frame queue limit: ").arg(typeName()) << m_frameQueueLimit;
         }
@@ -336,8 +384,8 @@ QmlAVVideoDecoder::~QmlAVVideoDecoder()
 AVFramePtr QmlAVVideoDecoder::swsScale(const AVFramePtr &srcFrame, AVPixelFormat dstFormat)
 {
     AVFramePtr avFrameSws;
-    if (!srcFrame) {
-        return avFrameSws;
+    if (!srcFrame || !avFrameSws.get()) {
+        return {};
     }
 
     AVPixelFormat srcAVFormat = QmlAVPixelFormat(srcFrame->format); // Normalize
@@ -351,14 +399,20 @@ AVFramePtr QmlAVVideoDecoder::swsScale(const AVFramePtr &srcFrame, AVPixelFormat
                                     SWS_FAST_BILINEAR,
                                     nullptr, nullptr, nullptr);
 
-    if (m_swsCtx) {
-        avFrameSws->width = srcFrame->width;
-        avFrameSws->height = srcFrame->height;
-        avFrameSws->format = dstFormat;
-        av_frame_get_buffer(avFrameSws, FFMPEG_ALIGNMENT);
-
-        sws_scale(m_swsCtx, srcFrame->data, srcFrame->linesize, 0, srcFrame->height, avFrameSws->data, avFrameSws->linesize);
+    if (!m_swsCtx) {
+        return {};
     }
+
+    avFrameSws->width = srcFrame->width;
+    avFrameSws->height = srcFrame->height;
+    avFrameSws->format = dstFormat;
+    int ret = av_frame_get_buffer(avFrameSws, FFMPEG_ALIGNMENT);
+    if (ret < 0) {
+        logWarning() << QString("Failed to allocate buffer for swsScale: \"%1\" (%2)").arg(av_err2str(ret)).arg(ret);
+        return {};
+    }
+
+    sws_scale(m_swsCtx, srcFrame->data, srcFrame->linesize, 0, srcFrame->height, avFrameSws->data, avFrameSws->linesize);
 
     return avFrameSws;
 }
@@ -497,6 +551,31 @@ AVPixelFormat QmlAVVideoDecoder::negotiatePixelFormatCb(AVCodecContext *avCodecC
 
 const std::shared_ptr<QmlAVFrame> QmlAVVideoDecoder::makeFrame(const AVFramePtr &avFrame, const std::shared_ptr<QmlAVMediaContextHolder> &context) const
 {
+    if (avFrame && avFrame->hw_frames_ctx && !m_hwOutput) {
+        AVFramePtr avFrameSw;
+        if (!avFrameSw.get()) {
+            return {};
+        }
+        // Transfer HW frame to system memory on the decoder thread so the GUI thread never stalls
+        // and hardware surfaces (e.g. Pi 5 DRM) are released immediately back to the decoder pool.
+        AVPixelFormat swFmt = const_cast<QmlAVVideoDecoder *>(this)->resolveSwPixelFormat(avFrame->hw_frames_ctx);
+        if (swFmt != AV_PIX_FMT_NONE) {
+            avFrameSw->format = swFmt;
+        }
+        int ret = av_hwframe_transfer_data(avFrameSw, avFrame, 0);
+        if (ret != 0) {
+            logWarning() << QString("Failed to transfer HW frame on decoder thread: \"%1\" (%2)")
+                                .arg(av_err2str(ret)).arg(ret);
+            return {};
+        }
+        ret = av_frame_copy_props(avFrameSw, avFrame);
+        if (ret != 0) {
+            logWarning() << QString("Failed to copy HW frame properties on decoder thread: \"%1\" (%2)")
+                                .arg(av_err2str(ret)).arg(ret);
+            return {};
+        }
+        return std::make_shared<QmlAVVideoFrame>(avFrameSw, context);
+    }
     return std::make_shared<QmlAVVideoFrame>(avFrame, context);
 }
 

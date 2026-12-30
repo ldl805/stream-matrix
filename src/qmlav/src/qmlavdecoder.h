@@ -25,9 +25,10 @@ class QmlAVDecoder
 {
 public:
     struct Clock {
-        QmlAVReleaseAcquireAtomic<int64_t> startTime = 0;
+        std::atomic<int64_t> startTime{0};
         QmlAVRelaxedAtomic<bool> realTime = true;
-        QmlAVReleaseAcquireAtomic<int64_t> leftPts = 0; // PTS of the last destructed frame
+        QmlAVReleaseAcquireAtomic<int64_t> videoLeftPts = 0; // PTS of the last destructed video frame
+        QmlAVReleaseAcquireAtomic<int64_t> audioLeftPts = 0; // PTS of the last destructed audio frame
 
         static int64_t now() { return av_gettime_relative(); }
     };
@@ -62,8 +63,7 @@ public:
     bool open(const AVStream *avStream, const QmlAVOptions &avOptions);
     bool isOpen() const;
     QString name() const;
-    const AVStream *stream() const { return m_avStream; }
-    int streamIndex() const { return m_avStream ? m_avStream->index : -1; }
+    int streamIndex() const { return m_streamIndex; }
     AVRational timeBase() const { return m_timeBase; }
     int64_t startTime() const { return m_startTime; }
     AVRational sampleAspectRatio() const { return m_sampleAspectRatio; }
@@ -81,9 +81,19 @@ public:
     bool decodeAVPacket(const AVPacketPtr &avPacket);
     bool decodeAVPacket(AVPacketPtr &&avPacket);
 
-    void requestInterrupt(bool wait = false) { m_thread.requestInterrupt(wait); }
+    void interruptQueue() { m_threadTask.argsQueue()->requestInterrupt(); }
+    void requestInterrupt(bool wait = false);
+    bool isRunning() const {
+        std::lock_guard<std::mutex> lock(m_threadMutex);
+        return m_thread.isRunning();
+    }
     void waitForEmptyPacketQueue() {
-        if (m_thread.isRunning()) {
+        bool running = false;
+        {
+            std::lock_guard<std::mutex> lock(m_threadMutex);
+            running = m_thread.isRunning();
+        }
+        if (running) {
             m_threadTask.argsQueue()->waitForEmpty();
         }
     }
@@ -103,6 +113,7 @@ protected:
     QmlAVLoopController worker(const AVPacketPtr &avPacket);
 
     virtual bool initVideoDecoder([[maybe_unused]] const QmlAVOptions &avOptions) { return true; }
+    virtual void resetHWOutput() { }
     virtual const std::shared_ptr<QmlAVFrame> makeFrame([[maybe_unused]] const AVFramePtr &avFrame,
                                                         [[maybe_unused]] const std::shared_ptr<QmlAVMediaContextHolder> &context) const {
         // NOTE: Cannot be pure virtual!
@@ -119,12 +130,14 @@ private:
     // We do not use std::weak_ptr so that the class instance can be created in the constructor
     QmlAVMediaContextHolder *m_context;
 
-    const AVStream *m_avStream;
+    int m_streamIndex = -1;
     AVRational m_timeBase = {0, 1};
     int64_t m_startTime = AV_NOPTS_VALUE;
     AVRational m_sampleAspectRatio = {0, 1};
 
+    AVFramePtr m_scratchFrame;
     QmlAVThreadTask<decltype(&QmlAVDecoder::worker)> m_threadTask;
+    mutable std::mutex m_threadMutex;
     QmlAVThreadLiveController<QmlAVLoopController> m_thread;
 
     Counters m_counters;
@@ -143,6 +156,7 @@ public:
 
 protected:
     bool initVideoDecoder(const QmlAVOptions &avOptions) override;
+    void resetHWOutput() override { m_hwOutput.reset(); }
     static AVPixelFormat negotiatePixelFormatCb(struct AVCodecContext *avCodecCtx, const AVPixelFormat *avCodecPixelFormats);
     const std::shared_ptr<QmlAVFrame> makeFrame(const AVFramePtr &avFrame, const std::shared_ptr<QmlAVMediaContextHolder> &context) const override;
 

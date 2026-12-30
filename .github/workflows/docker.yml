@@ -7,14 +7,18 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version to tag (e.g. 2.2.3)'
+        description: 'Release version to tag (e.g. 2.3.0)'
         required: true
-        default: '2.2.3'
+        default: '2.3.0'
         type: string
 
 permissions:
   contents: read
   packages: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   docker:
@@ -38,6 +42,11 @@ jobs:
         else
           VER="${GITHUB_REF_NAME#v}"
         fi
+        if [[ "${VER}" == *-* ]]; then
+          IS_PRERELEASE=true
+        else
+          IS_PRERELEASE=false
+        fi
         MAJOR="${VER%%.*}"
         MINOR="${VER%.*}"
         REPO_LOWER=$(echo "${GITHUB_REPOSITORY_LOWER}" | tr '[:upper:]' '[:lower:]')
@@ -53,14 +62,18 @@ jobs:
         {
           echo "tags<<EOF"
           echo "ghcr.io/${REPO_LOWER}:${VER}"
-          echo "ghcr.io/${REPO_LOWER}:${MINOR}"
-          echo "ghcr.io/${REPO_LOWER}:${MAJOR}"
-          echo "ghcr.io/${REPO_LOWER}:latest"
+          if [ "${IS_PRERELEASE}" = "false" ]; then
+            echo "ghcr.io/${REPO_LOWER}:${MINOR}"
+            echo "ghcr.io/${REPO_LOWER}:${MAJOR}"
+            echo "ghcr.io/${REPO_LOWER}:latest"
+          fi
           if [ -n "${DOCKERHUB_USERNAME}" ] && [ -n "${DOCKERHUB_TOKEN}" ]; then
             echo "${DOCKERHUB_USERNAME}/stream-matrix:${VER}"
-            echo "${DOCKERHUB_USERNAME}/stream-matrix:${MINOR}"
-            echo "${DOCKERHUB_USERNAME}/stream-matrix:${MAJOR}"
-            echo "${DOCKERHUB_USERNAME}/stream-matrix:latest"
+            if [ "${IS_PRERELEASE}" = "false" ]; then
+              echo "${DOCKERHUB_USERNAME}/stream-matrix:${MINOR}"
+              echo "${DOCKERHUB_USERNAME}/stream-matrix:${MAJOR}"
+              echo "${DOCKERHUB_USERNAME}/stream-matrix:latest"
+            fi
           fi
           echo "EOF"
         } >> "$GITHUB_OUTPUT"

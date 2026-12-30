@@ -1,9 +1,13 @@
 #ifndef CONTEXT_H
 #define CONTEXT_H
 
-#include <QCommandLineParser>
+#include <QList>
+#include <QPointer>
 
 #include "config.h"
+
+class QCommandLineOption;
+class QCommandLineParser;
 
 class Context : public QObject
 {
@@ -13,18 +17,18 @@ class Context : public QObject
 
 public:
     explicit Context(QObject *parent = nullptr) : QObject(parent) { }
-    virtual ~Context();
+    ~Context() override = default;
 
     static void init();
 
-    static Config *config() { return m_config; }
+    static Config *config() { return m_config.data(); }
 
 private:
-    static void parseCommandLineOptions(const QList<QCommandLineOption> &options);
+    static void parseCommandLineOptions(QCommandLineParser &parser,
+                                        const QList<QCommandLineOption> &options);
 
 private:
-    inline static Config *m_config = nullptr;
-    inline static QCommandLineParser m_commandLineParser;
+    inline static QPointer<Config> m_config;
 };
 
 #endif // CONTEXT_H

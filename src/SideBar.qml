@@ -22,12 +22,28 @@ FocusScope {
     implicitHeight: flickable.contentHeight
 
     property int state: SideBar.Compact
-    property int currentViewportIndex: Utils.currentLayout().focusIndex
+    property int currentViewportIndex: Utils.currentLayout() ? Utils.currentLayout().focusIndex : -1
     property var itemsStateCache: ({})
+    readonly property bool isHiddenEdge: Context.config.fullScreen && state === SideBar.Compact
 
     // Constants
     readonly property real compactWidth: 48
     readonly property real expandedWidth: 230
+
+    function hasFocusedTextInput() {
+        var f = rootWindow.activeFocusItem;
+        if (!f || f.selectedText === undefined) {
+            return false;
+        }
+        var p = f;
+        while (p) {
+            if (p === rootSideBar) {
+                return true;
+            }
+            p = p.parent;
+        }
+        return false;
+    }
 
     onCurrentViewportIndexChanged: {
         if (rootSideBar.currentViewportIndex < 0  && state === SideBar.Popup) {
@@ -59,13 +75,13 @@ FocusScope {
     }
 
     function isItemCollapsed(name) {
-        return !name.isEmpty() && itemsStateCache[name] && itemsStateCache[name].collapsed !== undefined
+        return name && !name.isEmpty() && itemsStateCache[name] && itemsStateCache[name].collapsed !== undefined
                ? itemsStateCache[name].collapsed
                : true;
     }
 
     function setItemCollapsed(name, collapsed) {
-        if (!name.isEmpty()) {
+        if (name && !name.isEmpty()) {
             itemsStateCache[name] = { collapsed: collapsed };
             sideBarSettings.itemsState = JSON.stringify(itemsStateCache);
         }
@@ -108,7 +124,60 @@ FocusScope {
             }
         }
 
+        Timer {
+            id: delayOpenningTimer
+
+            interval: 150
+
+            onTriggered: {
+                if (rootSideBar.state === SideBar.Compact) {
+                    rootSideBar.state = SideBar.Popup
+                    rootSideBar.forceActiveFocus();
+                }
+            }
+        }
+        Timer {
+            id: delayAutoCollapseTimer
+
+            interval: 1500
+
+            onTriggered: {
+                if (rootWindowSettings.sidebarAutoCollapse &&
+                    rootSideBar.state === SideBar.Popup) {
+                    if (rootSideBar.hasFocusedTextInput() || settingsDialog.visible || presetDeleteDialog.visible) {
+                        restart();
+                    } else {
+                        rootSideBar.state = SideBar.Compact;
+                    }
+                }
+            }
+        }
+
+        // Thin hover-only edge trigger when hidden in compact+fullscreen so video clicks/wheel pass through
         MouseArea {
+            id: hiddenEdgeTrigger
+            enabled: rootSideBar.isHiddenEdge
+            visible: enabled
+            hoverEnabled: true
+            acceptedButtons: Qt.NoButton
+            width: 6
+            height: parent.height
+            x: rootWindowSettings.sidebarPosition === "left" ? 0 : (parent.width - width)
+            z: 2
+
+            onContainsMouseChanged: {
+                if (containsMouse) {
+                    delayOpenningTimer.start();
+                    delayAutoCollapseTimer.stop();
+                } else {
+                    delayOpenningTimer.stop();
+                }
+            }
+            onWheel: wheel.accepted = false
+        }
+
+        MouseArea {
+            enabled: !rootSideBar.isHiddenEdge
             hoverEnabled: true
             anchors.fill: parent
 
@@ -122,34 +191,10 @@ FocusScope {
                 }
             }
 
-            Timer {
-                id: delayOpenningTimer
-
-                interval: 150
-
-                onTriggered: {
-                    if (rootSideBar.state === SideBar.Compact) {
-                        rootSideBar.state = SideBar.Popup
-                        rootSideBar.forceActiveFocus();
-                    }
-                }
-            }
-            Timer {
-                id: delayAutoCollapseTimer
-
-                interval: 1500
-
-                onTriggered: {
-                    if (rootWindowSettings.sidebarAutoCollapse &&
-                        rootSideBar.state === SideBar.Popup) {
-                        rootSideBar.state = SideBar.Compact;
-                    }
-                }
-            }
-
             Rectangle {
                 id: containerBackground
 
+                visible: container.opacity > 0
                 color: rootWindow.palette.dark
                 width: container.width
                 height: container.height
@@ -158,6 +203,8 @@ FocusScope {
             Flickable {
                 id: flickable
 
+                visible: container.opacity > 0
+                interactive: !rootSideBar.isHiddenEdge
                 contentHeight: Math.max(parent.height, layout.implicitHeight + footer.implicitHeight + layout.verticalMargins * 2)
                 anchors.fill: parent
 
@@ -187,6 +234,17 @@ FocusScope {
 
                             property string availableUpdate: ""
                             property string availableUpdateUrl: "https://github.com/ldl805/stream-matrix/releases/latest"
+                            property var updateXhr: null
+                            readonly property string allowedRepoPrefix: "https://github.com/ldl805/stream-matrix/"
+
+                            function escapeHtml(s) {
+                                return String(s)
+                                    .replace(/&/g, "&amp;")
+                                    .replace(/</g, "&lt;")
+                                    .replace(/>/g, "&gt;")
+                                    .replace(/"/g, "&quot;")
+                                    .replace(/'/g, "&#39;");
+                            }
 
                             function isNewerVersion(latestTag, currentAppVer) {
                                 var parse = function(s) {
@@ -205,25 +263,38 @@ FocusScope {
                                 return false;
                             }
 
+                            Component.onDestruction: {
+                                if (headerVersionFrame.updateXhr) {
+                                    headerVersionFrame.updateXhr.abort();
+                                    headerVersionFrame.updateXhr = null;
+                                }
+                            }
+
                             Timer {
                                 interval: 5000
                                 running: true
                                 repeat: false
                                 onTriggered: {
                                     var xhr = new XMLHttpRequest();
+                                    headerVersionFrame.updateXhr = xhr;
                                     xhr.open("GET", "https://api.github.com/repos/ldl805/stream-matrix/releases/latest");
                                     xhr.setRequestHeader("Accept", "application/vnd.github+json");
                                     xhr.onreadystatechange = function() {
-                                        if (xhr.readyState === XMLHttpRequest.DONE && xhr.status === 200) {
-                                            try {
-                                                var data = JSON.parse(xhr.responseText);
-                                                if (data && data.tag_name && headerVersionFrame.isNewerVersion(data.tag_name, Qt.application.version)) {
-                                                    headerVersionFrame.availableUpdate = data.tag_name.replace(/^v/i, "");
-                                                    if (data.html_url) {
-                                                        headerVersionFrame.availableUpdateUrl = data.html_url;
+                                        if (xhr.readyState === XMLHttpRequest.DONE) {
+                                            headerVersionFrame.updateXhr = null;
+                                            if (xhr.status === 200) {
+                                                try {
+                                                    var data = JSON.parse(xhr.responseText);
+                                                    if (data && typeof data.tag_name === "string" && headerVersionFrame.isNewerVersion(data.tag_name, Qt.application.version)) {
+                                                        headerVersionFrame.availableUpdate = data.tag_name.replace(/^v/i, "");
+                                                        if (typeof data.html_url === "string" && data.html_url.indexOf(headerVersionFrame.allowedRepoPrefix) === 0) {
+                                                            headerVersionFrame.availableUpdateUrl = data.html_url;
+                                                        } else {
+                                                            headerVersionFrame.availableUpdateUrl = headerVersionFrame.allowedRepoPrefix + "releases/latest";
+                                                        }
                                                     }
-                                                }
-                                            } catch (e) {}
+                                                } catch (e) {}
+                                            }
                                         }
                                     };
                                     xhr.send();
@@ -235,8 +306,12 @@ FocusScope {
 
                                 Text {
                                     text: {
-                                        var v = `<b style=\"font-size: ${rootWindow.font.pointSize * 1.4}pt;\">v${Qt.application.version.replace(/\s/, "</b><br />")}`;
-                                        return `<a href=\"#\" style=\"color: white; text-decoration: none;\">${v}</a>`;
+                                        var escapedVer = headerVersionFrame.escapeHtml(Qt.application.version);
+                                        var parts = escapedVer.split(/\s+/);
+                                        var head = parts.shift();
+                                        var tail = parts.length > 0 ? "<br />" + parts.join(" ") : "";
+                                        var v = `<b style="font-size: ${rootWindow.font.pointSize * 1.4}pt;">v${head}</b>${tail}`;
+                                        return `<a href="#" style="color: white; text-decoration: none;">${v}</a>`;
                                     }
                                     color: "white"
                                     textFormat: Text.RichText
@@ -261,7 +336,7 @@ FocusScope {
 
                                 Text {
                                     visible: headerVersionFrame.availableUpdate !== ""
-                                    text: `<a href=\"${headerVersionFrame.availableUpdateUrl}\" style=\"color: #7ab8ff; text-decoration: none;\">${qsTr("Update available: v%1").arg(headerVersionFrame.availableUpdate)}</a>`
+                                    text: `<a href="${headerVersionFrame.escapeHtml(headerVersionFrame.availableUpdateUrl)}" style="color: #7ab8ff; text-decoration: none;">${qsTr("Update available: v%1").arg(headerVersionFrame.escapeHtml(headerVersionFrame.availableUpdate))}</a>`
                                     font.pointSize: rootWindow.font.pointSize * 0.85
                                     textFormat: Text.RichText
                                     horizontalAlignment: Text.AlignHCenter
@@ -269,7 +344,11 @@ FocusScope {
                                     Layout.fillWidth: true
 
                                     onLinkHovered: header.linkHovered(link)
-                                    onLinkActivated: Qt.openUrlExternally(link)
+                                    onLinkActivated: {
+                                        if (link.indexOf(headerVersionFrame.allowedRepoPrefix) === 0) {
+                                            Qt.openUrlExternally(link);
+                                        }
+                                    }
                                 }
 
                                 Text {
@@ -319,7 +398,7 @@ FocusScope {
                                 palette.windowText: "white"
 
                                 // Disable controls when one of the viewports is in full-screen mode.
-                                enabled: !(Utils.currentLayout().fullScreenIndex >= 0)
+                                enabled: !(Utils.currentLayout() && Utils.currentLayout().fullScreenIndex >= 0)
 
                                 Layout.fillWidth: true
 
@@ -355,7 +434,7 @@ FocusScope {
                                             var arr;
 
                                             try {
-                                                if (!model.isEmpty()) {
+                                                if (model && !model.isEmpty()) {
                                                     arr = JSON.parse(model);
                                                 }
                                             } catch(err) {
@@ -400,10 +479,16 @@ FocusScope {
 
                                             Button {
                                                 text: size
-                                                highlighted: Utils.currentModel().size === str2size(size)
+                                                highlighted: Utils.currentModel() ? Utils.currentModel().size === str2size(size) : false
                                                 anchors.fill: parent
 
-                                                onClicked: Utils.currentModel().size = str2size(size)
+                                                onClicked: {
+                                                    var m = Utils.currentModel();
+                                                    var s = str2size(size);
+                                                    if (m && s) {
+                                                        m.size = s;
+                                                    }
+                                                }
                                                 onPressAndHold: divisionTextField.edit()
 
                                                 ToolTip.delay: Compact.toolTipDelay
@@ -439,12 +524,16 @@ FocusScope {
                                                 }
                                             }
 
+                                            function escapeRegExp(s) {
+                                                return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                                            }
+
                                             function str2size(str) {
-                                                var separatorTr = qsTr("x");
-                                                var regexp = new RegExp("^[1-9][x%1][1-9]$".arg(separatorTr));
+                                                var separatorTr = escapeRegExp(qsTr("x"));
+                                                var regexp = new RegExp("^[1-9](?:x|%1)[1-9]$".arg(separatorTr));
                                                 if (regexp.test(str)) {
-                                                    var size = str.split(new RegExp("[x%1]".arg(separatorTr)));
-                                                    return Qt.size(size[0], size[1]);
+                                                    var size = str.split(new RegExp("(?:x|%1)".arg(separatorTr)));
+                                                    return Qt.size(parseInt(size[0], 10), parseInt(size[1], 10));
                                                 }
 
                                                 return null;
@@ -468,24 +557,30 @@ FocusScope {
 
                                     Button {
                                         text: "16:9"
-                                        highlighted: Utils.currentModel().aspectRatio === Qt.size(16, 9)
+                                        highlighted: Utils.currentModel() ? Utils.currentModel().aspectRatio === Qt.size(16, 9) : false
 
                                         Layout.fillWidth: true
 
                                         onClicked: {
-                                            Utils.currentModel().aspectRatio = Qt.size(16, 9);
-                                            setRootWindowRatio(Utils.currentModel().aspectRatio);
+                                            var m = Utils.currentModel();
+                                            if (m) {
+                                                m.aspectRatio = Qt.size(16, 9);
+                                                setRootWindowRatio(m.aspectRatio);
+                                            }
                                         }
                                     }
                                     Button {
                                         text: "4:3"
-                                        highlighted: Utils.currentModel().aspectRatio === Qt.size(4, 3)
+                                        highlighted: Utils.currentModel() ? Utils.currentModel().aspectRatio === Qt.size(4, 3) : false
 
                                         Layout.fillWidth: true
 
                                         onClicked: {
-                                            Utils.currentModel().aspectRatio = Qt.size(4, 3);
-                                            setRootWindowRatio(Utils.currentModel().aspectRatio);
+                                            var m = Utils.currentModel();
+                                            if (m) {
+                                                m.aspectRatio = Qt.size(4, 3);
+                                                setRootWindowRatio(m.aspectRatio);
+                                            }
                                         }
                                     }
                                     Button {
@@ -511,11 +606,16 @@ FocusScope {
 
                                     Button {
                                         text: qsTr("Merging cells")
-                                        enabled: Utils.currentLayout().mergeCells(true)
+                                        enabled: Utils.currentLayout() ? Utils.currentLayout().mergeCells(true) : false
 
                                         Layout.fillWidth: true
 
-                                        onClicked: Utils.currentLayout().mergeCells()
+                                        onClicked: {
+                                            var l = Utils.currentLayout();
+                                            if (l) {
+                                                l.mergeCells();
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -543,52 +643,192 @@ FocusScope {
                             ColumnLayout {
                                 id: viewportLayout
 
+                                readonly property var currentItem: (rootSideBar.currentViewportIndex >= 0 && Utils.currentModel())
+                                                                   ? Utils.currentModel().get(rootSideBar.currentViewportIndex)
+                                                                   : null
+
                                 // Enabled only when any of the viewports are active.
-                                enabled: rootSideBar.currentViewportIndex >= 0
+                                enabled: currentItem !== null
                                 anchors.fill: parent
 
+                                function getOptionsString(options) {
+                                    var merged = Object.assignDefault({}, options || {}, layoutsCollectionSettings.toJSValue("defaultAVFormatOptions"));
+                                    return Utils.stringifyOptions(merged);
+                                }
+
+                                function syncFields(force) {
+                                    var item = currentItem;
+                                    if (!cameraNameField.dirty || force) {
+                                        cameraNameField.text = item ? (item.name || "") : "";
+                                    }
+                                    if (!mainUrlField.dirty || force) {
+                                        mainUrlField.text = item ? (item.url || "") : "";
+                                    }
+                                    if (!subUrlField.dirty || force) {
+                                        subUrlField.text = item ? (item.subUrl || "") : "";
+                                    }
+                                    if (!avOptionsField.dirty || force) {
+                                        avOptionsField.text = item ? getOptionsString(item.avFormatOptions) : "";
+                                    }
+                                }
+
+                                onCurrentItemChanged: {
+                                    cameraNameField.commit();
+                                    mainUrlField.commit();
+                                    subUrlField.commit();
+                                    avOptionsField.commit();
+                                    syncFields(true);
+                                }
+                                Component.onCompleted: syncFields(true)
+
+                                Connections {
+                                    target: viewportLayout.currentItem
+                                    ignoreUnknownSignals: true
+                                    function onNameChanged() { viewportLayout.syncFields(false); }
+                                    function onUrlChanged() { viewportLayout.syncFields(false); }
+                                    function onSubUrlChanged() { viewportLayout.syncFields(false); }
+                                    function onAvFormatOptionsChanged() { viewportLayout.syncFields(false); }
+                                }
+
+                                Connections {
+                                    target: layoutsCollectionSettings
+                                    function onDefaultAVFormatOptionsChanged() { viewportLayout.syncFields(false); }
+                                }
+
                                 TextField {
-                                    text: enabled ? (Utils.currentModel().get(currentViewportIndex).name || "") : ""
+                                    id: cameraNameField
                                     placeholderText: qsTr("Camera Name (e.g. Front Gate)")
                                     selectByMouse: true
 
+                                    property var editTarget: null
+                                    property bool dirty: false
+
                                     Layout.fillWidth: true
 
-                                    onEditingFinished: Utils.currentModel().get(currentViewportIndex).name = text
+                                    onTextEdited: {
+                                        if (!editTarget) editTarget = viewportLayout.currentItem;
+                                        dirty = true;
+                                    }
+                                    onActiveFocusChanged: {
+                                        if (activeFocus) {
+                                            editTarget = viewportLayout.currentItem;
+                                        } else if (dirty) {
+                                            commit();
+                                        }
+                                    }
+                                    onEditingFinished: commit()
+
+                                    function commit() {
+                                        if (!dirty || !editTarget) {
+                                            dirty = false;
+                                            editTarget = activeFocus ? viewportLayout.currentItem : null;
+                                            return;
+                                        }
+                                        var target = editTarget;
+                                        var value = text;
+                                        dirty = false;
+                                        editTarget = activeFocus ? viewportLayout.currentItem : null;
+                                        target.name = value;
+                                    }
                                 }
 
                                 TextField {
-                                    text: enabled ? Utils.currentModel().get(currentViewportIndex).url : ""
+                                    id: mainUrlField
                                     placeholderText: qsTr("Main Stream URL (RTSP/RTMP/HTTP)")
                                     selectByMouse: true
 
+                                    property var editTarget: null
+                                    property bool dirty: false
+
                                     Layout.fillWidth: true
 
-                                    onEditingFinished: Utils.currentModel().get(currentViewportIndex).url = text
+                                    onTextEdited: {
+                                        if (!editTarget) editTarget = viewportLayout.currentItem;
+                                        dirty = true;
+                                    }
+                                    onActiveFocusChanged: {
+                                        if (activeFocus) {
+                                            editTarget = viewportLayout.currentItem;
+                                        } else if (dirty) {
+                                            commit();
+                                        }
+                                    }
+                                    onEditingFinished: commit()
+
+                                    function commit() {
+                                        if (!dirty || !editTarget) {
+                                            dirty = false;
+                                            editTarget = activeFocus ? viewportLayout.currentItem : null;
+                                            return;
+                                        }
+                                        var target = editTarget;
+                                        var value = text;
+                                        dirty = false;
+                                        editTarget = activeFocus ? viewportLayout.currentItem : null;
+                                        target.url = value;
+                                    }
                                 }
 
                                 TextField {
-                                    text: enabled ? (Utils.currentModel().get(currentViewportIndex).subUrl || "") : ""
+                                    id: subUrlField
                                     placeholderText: qsTr("Sub-Stream URL (Low Res)")
                                     selectByMouse: true
 
+                                    property var editTarget: null
+                                    property bool dirty: false
+
                                     Layout.fillWidth: true
 
-                                    onEditingFinished: Utils.currentModel().get(currentViewportIndex).subUrl = text
+                                    onTextEdited: {
+                                        if (!editTarget) editTarget = viewportLayout.currentItem;
+                                        dirty = true;
+                                    }
+                                    onActiveFocusChanged: {
+                                        if (activeFocus) {
+                                            editTarget = viewportLayout.currentItem;
+                                        } else if (dirty) {
+                                            commit();
+                                        }
+                                    }
+                                    onEditingFinished: commit()
+
+                                    function commit() {
+                                        if (!dirty || !editTarget) {
+                                            dirty = false;
+                                            editTarget = activeFocus ? viewportLayout.currentItem : null;
+                                            return;
+                                        }
+                                        var target = editTarget;
+                                        var value = text;
+                                        dirty = false;
+                                        editTarget = activeFocus ? viewportLayout.currentItem : null;
+                                        target.subUrl = value;
+                                    }
                                 }
 
                                 Button {
                                     text: qsTr("Mute")
-                                    enabled: currentViewportIndex >= 0 ? Utils.currentLayout().get(currentViewportIndex).hasAudio : false
-                                    highlighted: !(currentViewportIndex >= 0 && Utils.currentModel().get(currentViewportIndex).volume > 0 || viewportSettings.unmuteWhenFullScreen && Utils.currentLayout().fullScreenIndex >= 0)
+                                    enabled: {
+                                        var l = Utils.currentLayout();
+                                        var vp = (l && currentViewportIndex >= 0) ? l.get(currentViewportIndex) : null;
+                                        return vp ? vp.hasAudio : false;
+                                    }
+                                    highlighted: {
+                                        var m = Utils.currentModel();
+                                        var l = Utils.currentLayout();
+                                        var item = (m && currentViewportIndex >= 0) ? m.get(currentViewportIndex) : null;
+                                        var isUnmuted = (item && item.volume > 0) ||
+                                                        (viewportSettings.unmuteWhenFullScreen && l && currentViewportIndex >= 0 && l.fullScreenIndex === currentViewportIndex);
+                                        return !isUnmuted;
+                                    }
 
                                     Layout.fillWidth: true
 
                                     onClicked: {
-                                        if (Utils.currentModel().get(currentViewportIndex).volume > 0) {
-                                            Utils.currentModel().get(currentViewportIndex).volume = 0;
-                                        } else {
-                                            Utils.currentModel().get(currentViewportIndex).volume = 1;
+                                        var m = Utils.currentModel();
+                                        var item = (m && currentViewportIndex >= 0) ? m.get(currentViewportIndex) : null;
+                                        if (item) {
+                                            item.volume = item.volume > 0 ? 0 : 1;
                                         }
                                     }
                                 }
@@ -604,34 +844,53 @@ FocusScope {
                                     }
 
                                     TextField {
-                                        text: enabled ? getOptionsString(Utils.currentModel().get(currentViewportIndex).avFormatOptions) : ""
+                                        id: avOptionsField
                                         selectByMouse: true
+
+                                        property var editTarget: null
+                                        property bool dirty: false
 
                                         Layout.fillWidth: true
 
-                                        onEditingFinished: {
-                                            var options = Utils.parseOptions(text);
-                                            var defaultAVFormatOptions = layoutsCollectionSettings.toJSValue("defaultAVFormatOptions");
-
-                                            if (Object.keys(options).length == Object.keys(defaultAVFormatOptions).length) {
-                                                for (var key in options) {
-                                                    if (defaultAVFormatOptions[key] === undefined || String(defaultAVFormatOptions[key]) !== String(options[key])) {
-                                                        Utils.currentModel().get(currentViewportIndex).avFormatOptions = options;
-                                                        return;
-                                                    }
-                                                }
-
-                                                Utils.currentModel().get(currentViewportIndex).avFormatOptions = {};
-                                            } else {
-                                                Utils.currentModel().get(currentViewportIndex).avFormatOptions = options;
+                                        onTextEdited: {
+                                            if (!editTarget) editTarget = viewportLayout.currentItem;
+                                            dirty = true;
+                                        }
+                                        onActiveFocusChanged: {
+                                            if (activeFocus) {
+                                                editTarget = viewportLayout.currentItem;
+                                            } else if (dirty) {
+                                                commit();
                                             }
                                         }
+                                        onEditingFinished: commit()
 
-                                        function getOptionsString(options) {
-                                            var merged = Object.assignDefault({}, options, layoutsCollectionSettings.toJSValue("defaultAVFormatOptions"));
-                                            return Utils.stringifyOptions(merged);
+                                        function commit() {
+                                            if (!dirty || !editTarget) {
+                                                dirty = false;
+                                                editTarget = activeFocus ? viewportLayout.currentItem : null;
+                                                return;
+                                            }
+                                            var options = Utils.parseOptions(text);
+                                            var defaultAVFormatOptions = layoutsCollectionSettings.toJSValue("defaultAVFormatOptions");
+                                            var optKeys = Object.keys(options);
+                                            var defKeys = Object.keys(defaultAVFormatOptions);
+                                            var isDefault = optKeys.length === defKeys.length;
+                                            if (isDefault) {
+                                                for (var i = 0; i < optKeys.length; ++i) {
+                                                    var key = optKeys[i];
+                                                    if (!Object.prototype.hasOwnProperty.call(defaultAVFormatOptions, key) ||
+                                                        String(defaultAVFormatOptions[key]) !== String(options[key])) {
+                                                        isDefault = false;
+                                                        break;
+                                                    }
+                                                }
+                                            }
+                                            var target = editTarget;
+                                            dirty = false;
+                                            editTarget = activeFocus ? viewportLayout.currentItem : null;
+                                            target.avFormatOptions = isDefault ? ({}) : options;
                                         }
-
                                     }
                                 }
                             }
@@ -663,14 +922,31 @@ FocusScope {
                                             event.accepted = deleteMode;
                                             deleteMode = false;
                                         }
-                                        Keys.onDeletePressed: deleteMode = true
+                                        Keys.onDeletePressed: {
+                                            if (layoutsCollectionModel.count > 1) {
+                                                deleteMode = true;
+                                            }
+                                        }
+
+                                        Connections {
+                                            target: layoutsCollectionModel
+                                            function onCountChanged() {
+                                                if (layoutsCollectionModel.count <= 1) {
+                                                    deleteMode = false;
+                                                }
+                                            }
+                                        }
 
                                         Layout.fillWidth: true
 
                                         onClicked: {
                                             if (deleteMode) {
-                                                presetDeleteDialog.index = index;
-                                                presetDeleteDialog.open();
+                                                if (layoutsCollectionModel.count > 1) {
+                                                    presetDeleteDialog.index = index;
+                                                    presetDeleteDialog.open();
+                                                } else {
+                                                    deleteMode = false;
+                                                }
                                             } else {
                                                 stackLayout.currentIndex = index;
                                             }
@@ -711,7 +987,12 @@ FocusScope {
 
                             property int index: -1
 
-                            onYes: layoutsCollectionModel.remove(index)
+                            onYes: {
+                                if (layoutsCollectionModel.count > 1 && index >= 0 && index < layoutsCollectionModel.count) {
+                                    layoutsCollectionModel.remove(index);
+                                }
+                                index = -1;
+                            }
                         }
                     }
                     SideBarItem {
@@ -755,11 +1036,15 @@ FocusScope {
     }
 
     function setRootWindowRatio(ratio) {
-        var horzRatio = Utils.currentModel().size.width * ratio.width;
-        var vertRatio = Utils.currentModel().size.height * ratio.height;
+        var m = Utils.currentModel();
+        if (!m || !ratio || ratio.width <= 0 || ratio.height <= 0 || m.size.width <= 0 || m.size.height <= 0) {
+            return;
+        }
+        var horzRatio = m.size.width * ratio.width;
+        var vertRatio = m.size.height * ratio.height;
         var pixels = Math.round((rootWindow.width - rootSideBar.width) / horzRatio);
 
-        if (!Context.config.fullScreen) {
+        if (!Context.config.fullScreen && horzRatio > 0 && pixels > 0) {
             rootWindow.width = horzRatio * pixels + rootSideBar.width;
             rootWindow.height = vertRatio * pixels;
         }

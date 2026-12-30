@@ -5,10 +5,10 @@ services:
     restart: unless-stopped
     shm_size: "512m"
     ports:
-      # noVNC Web UI (http://<host>:6080)
-      - "6080:6080"
+      # noVNC Web UI (http://localhost:6080)
+      - "127.0.0.1:6080:6080"
       # Optional: raw VNC port
-      # - "5900:5900"
+      # - "127.0.0.1:5900:5900"
     environment:
       - DISPLAY_MODE=auto
       - SCREEN_WIDTH=1920

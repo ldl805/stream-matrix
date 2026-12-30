@@ -1,3 +1,22 @@
+stream-matrix (2.3.0-1) unstable; urgency=medium
+
+  * Comprehensive stability, performance, UI, and packaging release with 80+
+    bug fixes and 40+ performance, UX, and infrastructure improvements.
+  * AV/FFmpeg engine: fixed decoder teardown race, ARM64 hwaccel auto DRM
+    fallback and software fallback on codec open failure, off-GUI-thread
+    HW-to-CPU frame transfer, zero-overhead debug logging, audio/video clock
+    separation, rtsps:// support, and reconnect/resampler/buffer safety fixes.
+  * C++ core & QML UI: fixed Ctrl+C and text-input shortcut collisions, Delete
+    clearing subUrl/name, drag-to-pan while zoomed, reconnect overlay binding
+    loop, sidebar TextField edit races, SettingsDialog validator, PresetIndicator
+    binding, model invariants, and removed duplicate CCTV_Viewer assets.
+  * Build, Docker & packaging: hardened Docker container (non-root user,
+    localhost VNC/noVNC, audio plugins, healthcheck), synced Debian/Snap deps
+    and hardening flags, removed duplicate desktop file, and extracted qmlav
+    static library.
+
+ -- ldl805 <liedel@gmail.com>  Tue, 29 Dec 2026 19:00:00 -0500
+
 stream-matrix (2.2.3-1) unstable; urgency=medium
 
   * Reduced initial RTSP reconnect backoff from 6s to 1.5s with randomized

@@ -6,7 +6,9 @@
 #include <QSocketNotifier>
 #include <QTimer>
 #include <csignal>
+#include <cstring>
 #if defined(Q_OS_UNIX)
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #elif defined(Q_OS_WIN)
@@ -28,15 +30,47 @@
 #include "viewportslayoutscollectionmodel.h"
 
 #if defined(Q_OS_UNIX)
-static int sigintFd[2];
-static int sigtermFd[2];
+static int sigintFd[2] = {-1, -1};
+static int sigtermFd[2] = {-1, -1};
+
+static int createSignalSocketPair(int fds[2])
+{
+#if defined(SOCK_CLOEXEC) && defined(SOCK_NONBLOCK)
+    return ::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, fds);
+#else
+    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) {
+        return -1;
+    }
+    for (int i = 0; i < 2; ++i) {
+        const int fdFlags = ::fcntl(fds[i], F_GETFD);
+        if (fdFlags >= 0) {
+            ::fcntl(fds[i], F_SETFD, fdFlags | FD_CLOEXEC);
+        }
+        const int flFlags = ::fcntl(fds[i], F_GETFL);
+        if (flFlags >= 0) {
+            ::fcntl(fds[i], F_SETFL, flFlags | O_NONBLOCK);
+        }
+    }
+    return 0;
+#endif
+}
+
+static void closeSignalSocketPair(int fds[2])
+{
+    for (int i = 0; i < 2; ++i) {
+        if (fds[i] >= 0) {
+            ::close(fds[i]);
+            fds[i] = -1;
+        }
+    }
+}
 
 static void posixSignalHandler(int sig)
 {
     char a = 1;
-    if (sig == SIGINT) {
+    if (sig == SIGINT && sigintFd[0] >= 0) {
         [[maybe_unused]] auto res = ::write(sigintFd[0], &a, sizeof(a));
-    } else if (sig == SIGTERM) {
+    } else if (sig == SIGTERM && sigtermFd[0] >= 0) {
         [[maybe_unused]] auto res = ::write(sigtermFd[0], &a, sizeof(a));
     }
 }
@@ -59,9 +93,8 @@ static BOOL WINAPI consoleCtrlHandler(DWORD ctrlType)
     }
 }
 
-static void winSignalHandler(int sig)
+static void winSignalHandler([[maybe_unused]] int sig)
 {
-    qInfo() << "Signal received (" << sig << "), shutting down StreamMatrix...";
     if (auto *app = QCoreApplication::instance()) {
         QMetaObject::invokeMethod(app, &QCoreApplication::quit, Qt::QueuedConnection);
     }
@@ -74,49 +107,60 @@ public:
     explicit QuitShortcutFilter(QObject *parent = nullptr) : QObject(parent) {}
 
 protected:
+    static bool isTextInputFocused()
+    {
+        QObject *focus = QGuiApplication::focusObject();
+        if (!focus) {
+            return false;
+        }
+        const char *className = focus->metaObject()->className();
+        return focus->inherits("QQuickTextInput") ||
+               focus->inherits("QQuickTextEdit") ||
+               (className && (std::strstr(className, "TextInput") ||
+                              std::strstr(className, "TextEdit") ||
+                              std::strstr(className, "TextField")));
+    }
+
     bool eventFilter(QObject *watched, QEvent *event) override
     {
         if (event->type() == QEvent::KeyPress || event->type() == QEvent::ShortcutOverride) {
             auto *keyEvent = static_cast<QKeyEvent *>(event);
             const int key = keyEvent->key();
-            const Qt::KeyboardModifiers cleanMods = keyEvent->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier | Qt::MetaModifier);
+            const Qt::KeyboardModifiers cleanMods = keyEvent->modifiers() &
+                (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier | Qt::MetaModifier);
 
             bool isQuit = false;
 
-            // Quit shortcuts: Ctrl+Q, Ctrl+W, Ctrl+C (with or without Shift)
-            if ((cleanMods & Qt::ControlModifier) && (key == Qt::Key_Q || key == Qt::Key_W || key == Qt::Key_C)) {
+            // Global quit shortcuts: Ctrl+Q (with or without Shift) and Alt+F4
+            if ((cleanMods == Qt::ControlModifier || cleanMods == (Qt::ControlModifier | Qt::ShiftModifier)) &&
+                key == Qt::Key_Q) {
+                isQuit = true;
+            } else if (cleanMods == Qt::AltModifier && key == Qt::Key_F4) {
                 isQuit = true;
             }
-            // Alt+F4
-            else if ((cleanMods & Qt::AltModifier) && key == Qt::Key_F4) {
+            // Ctrl+W, 'q', or 'Q' only when focus is NOT inside a text input field
+            else if (cleanMods == Qt::ControlModifier && key == Qt::Key_W && !isTextInputFocused()) {
                 isQuit = true;
-            }
-            // 'q' or 'Q' when no Ctrl/Alt/Meta modifier and focus is NOT inside a text input field
-            else if ((cleanMods == Qt::NoModifier || cleanMods == Qt::ShiftModifier) && (key == Qt::Key_Q)) {
-                QObject *focus = QGuiApplication::focusObject();
-                bool isTextInput = false;
-                if (focus) {
-                    const char *className = focus->metaObject()->className();
-                    if (focus->inherits("QQuickTextInput") ||
-                        focus->inherits("QQuickTextEdit") ||
-                        (className && (strstr(className, "TextInput") || strstr(className, "TextEdit") || strstr(className, "TextField")))) {
-                        isTextInput = true;
-                    }
-                }
-                if (!isTextInput) {
-                    isQuit = true;
-                }
+            } else if ((cleanMods == Qt::NoModifier || cleanMods == Qt::ShiftModifier) &&
+                       key == Qt::Key_Q && !isTextInputFocused()) {
+                isQuit = true;
             }
 
             if (isQuit) {
                 event->accept();
-                qInfo() << "Quit hotkey pressed (" << key << "), shutting down StreamMatrix...";
-                QGuiApplication::quit();
+                if (event->type() == QEvent::KeyPress && !m_quitRequested) {
+                    m_quitRequested = true;
+                    qInfo() << "Quit hotkey pressed (" << key << "), shutting down StreamMatrix...";
+                    QGuiApplication::quit();
+                }
                 return true;
             }
         }
         return QObject::eventFilter(watched, event);
     }
+
+private:
+    bool m_quitRequested = false;
 };
 
 void registerQmlTypes()
@@ -143,29 +187,6 @@ void registerQmlTypes()
     qmlRegisterType<ViewportsLayoutModel>("StreamMatrix.Models", 1, 0, "ViewportsLayoutModel");
     qmlRegisterType<ViewportsLayoutsCollectionModel>("StreamMatrix.Models", 1, 0, "ViewportsLayoutsCollectionModel");
     qmlRegisterType<EventFilter>("StreamMatrix.Utils", 1, 0, "EventFilter");
-
-    // Legacy CCTV_Viewer namespaces for backwards compatibility
-    qmlRegisterSingletonType<Context>("CCTV_Viewer.Core", 1, 0, "Context",
-                                      []([[maybe_unused]] QQmlEngine *engine,
-                                         [[maybe_unused]] QJSEngine *scriptEngine) -> QObject * {
-        return new Context();
-    });
-    qmlRegisterSingletonType<Clipboard>("CCTV_Viewer.Utils", 1, 0, "Clipboard",
-                                        []([[maybe_unused]] QQmlEngine *engine,
-                                           [[maybe_unused]] QJSEngine *scriptEngine) -> QObject * {
-        return new Clipboard();
-    });
-    qmlRegisterSingletonType<SingleApplication>("CCTV_Viewer.Utils", 1, 0, "SingleApplication",
-                                                []([[maybe_unused]] QQmlEngine *engine,
-                                                   [[maybe_unused]] QJSEngine *scriptEngine) -> QObject * {
-        return new SingleApplication();
-    });
-
-    qmlRegisterType<QmlAVPlayer>("CCTV_Viewer.Multimedia", 1, 0, "QmlAVPlayer");
-    qmlRegisterType<ViewportsLayoutItem>("CCTV_Viewer.Models", 1, 0, "ViewportsLayoutItem");
-    qmlRegisterType<ViewportsLayoutModel>("CCTV_Viewer.Models", 1, 0, "ViewportsLayoutModel");
-    qmlRegisterType<ViewportsLayoutsCollectionModel>("CCTV_Viewer.Models", 1, 0, "ViewportsLayoutsCollectionModel");
-    qmlRegisterType<EventFilter>("CCTV_Viewer.Utils", 1, 0, "EventFilter");
 }
 
 int main(int argc, char *argv[])
@@ -207,8 +228,9 @@ int main(int argc, char *argv[])
     app.installEventFilter(&quitFilter);
 
 #if defined(Q_OS_UNIX)
-    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, sigintFd) == 0 &&
-        ::socketpair(AF_UNIX, SOCK_STREAM, 0, sigtermFd) == 0) {
+    const bool signalSocketsReady = (createSignalSocketPair(sigintFd) == 0 &&
+                                     createSignalSocketPair(sigtermFd) == 0);
+    if (signalSocketsReady) {
         auto *snInt = new QSocketNotifier(sigintFd[1], QSocketNotifier::Read, &app);
         QObject::connect(snInt, &QSocketNotifier::activated, &app, [snInt]() {
             snInt->setEnabled(false);
@@ -226,12 +248,15 @@ int main(int argc, char *argv[])
             QGuiApplication::quit();
         });
 
-        struct sigaction sa;
+        struct sigaction sa = {};
         sa.sa_handler = posixSignalHandler;
         sigemptyset(&sa.sa_mask);
         sa.sa_flags = SA_RESTART;
         sigaction(SIGINT, &sa, nullptr);
         sigaction(SIGTERM, &sa, nullptr);
+    } else {
+        closeSignalSocketPair(sigintFd);
+        closeSignalSocketPair(sigtermFd);
     }
 #elif defined(Q_OS_WIN)
     SetConsoleCtrlHandler(consoleCtrlHandler, TRUE);
@@ -262,6 +287,7 @@ int main(int argc, char *argv[])
     QObject::connect(&engine, &QQmlApplicationEngine::quit, &app, &QGuiApplication::quit);
     engine.load(url);
 
+#ifdef QT_DEBUG
     if (qEnvironmentVariableIsSet("STREAM_MATRIX_TEST_KEY_QUIT")) {
         QTimer::singleShot(1500, &app, [&app]() {
             qInfo() << "Simulating Ctrl+Q KeyPress event for test...";
@@ -269,6 +295,25 @@ int main(int argc, char *argv[])
             QCoreApplication::sendEvent(&app, &keyEvent);
         });
     }
+#endif
 
-    return app.exec();
+    const int exitCode = app.exec();
+
+#if defined(Q_OS_UNIX)
+    if (signalSocketsReady) {
+        struct sigaction dfl = {};
+        dfl.sa_handler = SIG_DFL;
+        sigemptyset(&dfl.sa_mask);
+        sigaction(SIGINT, &dfl, nullptr);
+        sigaction(SIGTERM, &dfl, nullptr);
+    }
+    closeSignalSocketPair(sigintFd);
+    closeSignalSocketPair(sigtermFd);
+#elif defined(Q_OS_WIN)
+    std::signal(SIGINT, SIG_DFL);
+    std::signal(SIGTERM, SIG_DFL);
+    SetConsoleCtrlHandler(consoleCtrlHandler, FALSE);
+#endif
+
+    return exitCode;
 }

@@ -22,10 +22,14 @@ int QmlAVVideoBuffer::map(QAbstractVideoBuffer::MapMode mode, int *numBytes, int
     auto mapData = map(mode);
 
     int planesCount = 0;
-    *numBytes = 0;
+    if (numBytes) {
+        *numBytes = 0;
+    }
     for (int i = 0; i < QMLAV_NUM_DATA_POINTERS; ++i) {
         if (mapData.data[i] && mapData.size[i] > 0) {
-            *numBytes += mapData.size[i];
+            if (numBytes) {
+                *numBytes += mapData.size[i];
+            }
             bytesPerLine[i] = mapData.bytesPerLine[i];
             data[i] = mapData.data[i];
             planesCount = i + 1;
@@ -104,9 +108,10 @@ QmlAVVideoBuffer::MapData QmlAVVideoBuffer_CPU::map(QAbstractVideoBuffer::MapMod
 
         if (srcFormat != dstFormat) {
             AVFramePtr avFrameSws = swsScale(dstFormat);
-            if (avFrameSws->data[0] && av_frame_copy_props(avFrameSws, m_videoFrame.avFrame()) == 0) {
-                m_videoFrame.avFrame() = avFrameSws;
+            if (!avFrameSws || !avFrameSws->data[0] || av_frame_copy_props(avFrameSws, m_videoFrame.avFrame()) != 0) {
+                return mapData;
             }
+            m_videoFrame.avFrame() = std::move(avFrameSws);
         }
 
         if (planeSizes(mapData.size)) {
@@ -138,22 +143,28 @@ QmlAVVideoBuffer_GPU::QmlAVVideoBuffer_GPU(const QmlAVVideoFrame &videoFrame, st
 
 QmlAVVideoBuffer::MapData QmlAVVideoBuffer_GPU::map(QAbstractVideoBuffer::MapMode mode)
 {
-    int ret;
-    AVFramePtr avFrameSw;
+    if (mode == QAbstractVideoBuffer::NotMapped) {
+        return {};
+    }
 
-    if (mapMode() == QAbstractVideoBuffer::NotMapped) {
+    if (mapMode() == QAbstractVideoBuffer::NotMapped && m_videoFrame.isHWDecoded()) {
+        AVFramePtr avFrameSw;
+        if (!avFrameSw.get()) {
+            return {};
+        }
 
         avFrameSw->format = m_videoFrame.swPixelFormat(); // Important!
 
-        ret = av_hwframe_transfer_data(avFrameSw, m_videoFrame.avFrame(), 0);
-        if (ret == 0) {
-            if (av_frame_copy_props(avFrameSw, m_videoFrame.avFrame()) == 0) {
-                m_videoFrame.avFrame() = avFrameSw;
-            }
-        } else {
+        int ret = av_hwframe_transfer_data(avFrameSw, m_videoFrame.avFrame(), 0);
+        if (ret != 0) {
             logCritical() << QString("Failed to transfer data to system memory: \"%1\" (%2)").arg(av_err2str(ret)).arg(ret);
-            return QmlAVVideoBuffer_CPU::map(QAbstractVideoBuffer::NotMapped);
+            return {};
         }
+        if (av_frame_copy_props(avFrameSw, m_videoFrame.avFrame()) != 0) {
+            logWarning() << "Failed to copy frame properties after HW transfer";
+            return {};
+        }
+        m_videoFrame.avFrame() = std::move(avFrameSw);
     }
 
     return QmlAVVideoBuffer_CPU::map(mode);

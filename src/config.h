@@ -13,7 +13,7 @@ public:
     enum LogLevel {
         LogBeginRange = 0,
         LogCritical = LogBeginRange,
-        LogWarning = LogCritical,
+        LogWarning,
         LogInfo,
         LogDebug,
         LogEndRange = LogDebug

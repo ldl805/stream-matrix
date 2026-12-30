@@ -43,8 +43,11 @@ public:
     operator AVDictionary **() { return m_avDict.get(); }
 
     std::string toString() const {
-        char *buf;
-        av_dict_get_string(*m_avDict.get(), &buf, '=', ',');
+        char *buf = nullptr;
+        if (av_dict_get_string(*m_avDict.get(), &buf, '=', ',') < 0 || !buf) {
+            av_freep(&buf);
+            return {};
+        }
         std::string str(buf);
         av_freep(&buf);
         return str;

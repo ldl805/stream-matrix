@@ -36,13 +36,14 @@ public:
         m_dropOnOverflow = other.m_dropOnOverflow;
         m_isSyncPoint = std::move(other.m_isSyncPoint);
         m_waitForSync = other.m_waitForSync;
+        m_generation = other.m_generation;
         m_droppedCount = other.m_droppedCount.load();
     }
 
     QmlAVWaitingQueue &operator=(const QmlAVWaitingQueue &other) = delete;
     QmlAVWaitingQueue &operator=(QmlAVWaitingQueue &&other) {
-        std::scoped_lock lock(m_mutex, other.m_mutex);
         if (this != std::addressof(other)) {
+            std::scoped_lock lock(m_mutex, other.m_mutex);
             m_queue = std::move(other.m_queue);
             m_interrupted = other.m_interrupted.load();
             m_producerLimit = other.m_producerLimit;
@@ -50,6 +51,7 @@ public:
             m_dropOnOverflow = other.m_dropOnOverflow;
             m_isSyncPoint = std::move(other.m_isSyncPoint);
             m_waitForSync = other.m_waitForSync;
+            m_generation = other.m_generation;
             m_droppedCount = other.m_droppedCount.load();
         }
         return *this;
@@ -76,35 +78,37 @@ public:
                 m_waitForSync = false;
             }
 
-            if (m_dropOnOverflow && m_producerLimit > 0 && m_queue.size() >= m_producerLimit) {
-                // NOTE: The front element is never dropped: the consumer may be processing it right now
-                // via head() and will remove it with dequeue() afterwards.
-                if (m_isSyncPoint) {
-                    // Skip ahead to the newest queued sync point, or drop everything after the front
-                    // and wait for the next sync point to arrive. A sync point directly behind the front
-                    // is ignored, since keeping it would not free any space.
-                    auto first = m_queue.begin() + 1;
-                    auto syncIt = m_queue.end();
-                    for (auto it = m_queue.end(); it != first; ) {
-                        --it;
-                        if (it != first && m_isSyncPoint(*it)) {
-                            syncIt = it;
-                            break;
+            if (m_dropOnOverflow) {
+                if (m_producerLimit > 0 && m_queue.size() >= m_producerLimit) {
+                    // NOTE: The front element is never dropped: the consumer may be processing it right now
+                    // via head()/takeFront() and will remove it with dequeue()/dequeueIfGen() afterwards.
+                    if (m_isSyncPoint) {
+                        // Skip ahead to the newest queued sync point, or drop everything after the front
+                        // and wait for the next sync point to arrive. A sync point directly behind the front
+                        // is ignored, since keeping it would not free any space.
+                        auto first = m_queue.begin() + 1;
+                        auto syncIt = m_queue.end();
+                        for (auto it = m_queue.end(); it != first; ) {
+                            --it;
+                            if (it != first && m_isSyncPoint(*it)) {
+                                syncIt = it;
+                                break;
+                            }
                         }
-                    }
-                    const bool foundSync = syncIt != m_queue.end();
+                        const bool foundSync = syncIt != m_queue.end();
 
-                    m_droppedCount += static_cast<size_t>(std::distance(first, syncIt));
-                    m_queue.erase(first, syncIt);
+                        m_droppedCount += static_cast<size_t>(std::distance(first, syncIt));
+                        m_queue.erase(first, syncIt);
 
-                    if (!foundSync && !m_isSyncPoint(item)) {
-                        m_waitForSync = true;
+                        if (!foundSync && !m_isSyncPoint(item)) {
+                            m_waitForSync = true;
+                            ++m_droppedCount;
+                            return true;
+                        }
+                    } else if (m_queue.size() > 1) {
+                        m_queue.erase(m_queue.begin() + 1);
                         ++m_droppedCount;
-                        return true;
                     }
-                } else if (m_queue.size() > 1) {
-                    m_queue.erase(m_queue.begin() + 1);
-                    ++m_droppedCount;
                 }
             } else {
                 m_producerCond.wait(lock, [&] {
@@ -141,6 +145,11 @@ public:
     }
 
     bool takeFront(T &value) {
+        uint64_t gen = 0;
+        return takeFront(value, gen);
+    }
+
+    bool takeFront(T &value, uint64_t &generation) {
         std::unique_lock<std::mutex> lock(m_mutex);
 
         m_consumerCond.wait(lock, [&] {
@@ -153,6 +162,7 @@ public:
         }
 
         value = std::move(m_queue.front());
+        generation = m_generation;
         return true;
     }
 
@@ -161,6 +171,7 @@ public:
     }
 
     bool dequeue(T &value) {
+        bool notify = false;
         {
             std::unique_lock<std::mutex> lock(m_mutex);
 
@@ -175,35 +186,64 @@ public:
 
             value = std::move(m_queue.front());
             m_queue.pop_front();
+            notify = !m_dropOnOverflow || m_emptyWaiters > 0;
         }
-        m_producerCond.notify_all();
+        if (notify) {
+            m_producerCond.notify_all();
+        }
         return true;
     }
 
     void dequeue() {
+        bool notify = false;
         {
             std::scoped_lock lock(m_mutex);
             if (!m_queue.empty()) {
                 m_queue.pop_front();
             }
+            notify = !m_dropOnOverflow || m_emptyWaiters > 0;
         }
-        m_producerCond.notify_all();
+        if (notify) {
+            m_producerCond.notify_all();
+        }
+    }
+
+    void dequeueIfGen(uint64_t generation) {
+        bool notify = false;
+        {
+            std::scoped_lock lock(m_mutex);
+            if (m_generation == generation && !m_queue.empty()) {
+                m_queue.pop_front();
+                notify = !m_dropOnOverflow || m_emptyWaiters > 0;
+            }
+        }
+        if (notify) {
+            m_producerCond.notify_all();
+        }
     }
 
     void clear() {
+        bool notify = false;
         {
             std::scoped_lock lock(m_mutex);
             m_queue.clear();
+            m_waitForSync = false;
+            ++m_generation;
+            notify = !m_dropOnOverflow || m_emptyWaiters > 0;
         }
-        m_producerCond.notify_all();
+        if (notify) {
+            m_producerCond.notify_all();
+        }
     }
 
     void waitForEmpty() {
         std::unique_lock<std::mutex> lock(m_mutex);
 
+        ++m_emptyWaiters;
         m_producerCond.wait(lock, [&] {
             return m_interrupted.load(std::memory_order_relaxed) || m_queue.empty();
         });
+        --m_emptyWaiters;
     }
 
     void requestInterrupt() {
@@ -277,6 +317,8 @@ private:
     bool m_dropOnOverflow;
     SyncPointPredicate m_isSyncPoint;
     bool m_waitForSync = false;
+    uint64_t m_generation = 0;
+    size_t m_emptyWaiters = 0;
     std::atomic<size_t> m_droppedCount{0};
 };
 

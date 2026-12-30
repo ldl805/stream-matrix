@@ -1,8 +1,13 @@
 #ifndef VIEWPORTSLAYOUTSCOLLECTIONMODEL_H
 #define VIEWPORTSLAYOUTSCOLLECTIONMODEL_H
 
-#include <QtCore>
+#include <QAbstractListModel>
+#include <QByteArray>
+#include <QHash>
 #include <QQmlEngine>
+#include <QQmlListProperty>
+#include <QVariantList>
+#include <QVector>
 
 #include "viewportslayoutmodel.h"
 
@@ -23,7 +28,6 @@ public:
 
     // QAbstractItemModel interface
     QVariant data(const QModelIndex &index, int role) const override;
-    // bool setData(const QModelIndex &index, const QVariant &value, int role = Qt::EditRole) override;
     QHash<int, QByteArray> roleNames() const override;
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
 

@@ -7,6 +7,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     cmake \
+    git \
     pkg-config \
     libgl1-mesa-dev \
     libx11-dev \
@@ -36,7 +37,7 @@ RUN cmake -B /build -S /src \
 
 FROM debian:bookworm-slim AS runtime
 
-ARG VERSION=2.2.3
+ARG VERSION=2.3.0
 
 LABEL org.opencontainers.image.title="StreamMatrix" \
       org.opencontainers.image.description="High-performance, low-latency video matrix application for monitoring multiple live RTSP, RTMP, HTTP, and local video feeds." \
@@ -64,6 +65,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libqt5qml5 \
     libqt5quick5 \
     libqt5multimedia5 \
+    libqt5multimedia5-plugins \
     libqt5multimediaquick5 \
     libqt5svg5 \
     libqt5widgets5 \
@@ -103,11 +105,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=builder /install/usr /usr
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh \
-    && mkdir -p /config /cache
+RUN groupadd --system streammatrix \
+    && useradd --system --gid streammatrix --home-dir /config --shell /usr/sbin/nologin streammatrix \
+    && chmod +x /usr/local/bin/entrypoint.sh \
+    && mkdir -p /config /cache /tmp/runtime-streammatrix /tmp/.X11-unix \
+    && chown -R streammatrix:streammatrix /config /cache /tmp/runtime-streammatrix \
+    && chmod 700 /tmp/runtime-streammatrix \
+    && chmod 1777 /tmp/.X11-unix
+
+USER streammatrix
 
 VOLUME ["/config"]
 
 EXPOSE 6080 5900
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD ["sh", "-c", "grep -qx stream-matrix /proc/[0-9]*/comm 2>/dev/null || exit 1"]
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

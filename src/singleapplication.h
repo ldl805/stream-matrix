@@ -1,11 +1,13 @@
 #ifndef SINGLEAPPLICATION_H
 #define SINGLEAPPLICATION_H
 
-#include <QDir>
 #include <QLockFile>
 #include <QCoreApplication>
 #include <QStandardPaths>
 #include <QCryptographicHash>
+#if defined(Q_OS_UNIX)
+#include <unistd.h>
+#endif
 
 class SingleApplication : public QObject
 {
@@ -29,13 +31,23 @@ private:
         if (runtimeDir.isEmpty()) {
             runtimeDir = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
         }
-        QString appPath = QCoreApplication::applicationFilePath();
-        QByteArray user = qgetenv("USER");
-        if (user.isEmpty()) {
-            user = qgetenv("USERNAME");
+#if defined(ORG_DOMAIN) && defined(APP_NAME)
+        const QByteArray appId = QByteArrayLiteral(ORG_DOMAIN "/" APP_NAME);
+#else
+        const QByteArray appId = (QCoreApplication::organizationDomain() + QLatin1Char('/') +
+                                  QCoreApplication::applicationName()).toUtf8();
+#endif
+#if defined(Q_OS_UNIX)
+        const QByteArray userId = QByteArray::number(static_cast<qulonglong>(::getuid()));
+#else
+        QByteArray userId = qgetenv("USERNAME");
+        if (userId.isEmpty()) {
+            userId = qgetenv("USER");
         }
-        QString userKey = QString::fromLatin1(QCryptographicHash::hash((user + ":" + appPath.toUtf8()), QCryptographicHash::Sha1).toHex());
-        return runtimeDir + "/streammatrix-" + userKey + ".lock";
+#endif
+        const QString userKey = QString::fromLatin1(
+            QCryptographicHash::hash(userId + ':' + appId, QCryptographicHash::Sha1).toHex());
+        return runtimeDir + QStringLiteral("/streammatrix-") + userKey + QStringLiteral(".lock");
     }
 
     QLockFile m_lockFile;

@@ -4,6 +4,27 @@ All notable changes to **StreamMatrix** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.0] - 2026-12-29
+
+> **Release Summary:** Comprehensive stability, Raspberry Pi / ARM64 performance, UI polish, and Docker/packaging hardening release — delivering **80+ bug fixes** and **40+ performance, UX, and infrastructure improvements** across the AV/FFmpeg engine, C++ core, QML UI, and release pipelines.
+
+### Added
+- **Drag-to-Pan While Zoomed**: Zoomed video viewports (`Ctrl+Wheel`) now support click-and-drag panning with automatic boundary re-clamping on window/sidebar resize, while keeping title badges, diagnostics HUD, and reconnect overlays pinned and crisp.
+- **Compact Frame-Preserving Reconnect Indicator**: Added a subtle bottom-right pulsing badge when a stream is reconnecting with `preserveFrame` active (`hasVideo === true`), so transient drops and stall recoveries are clearly visible without flashing black.
+- **`rtsps://` Support**: Treated `rtsps://` identically to `rtsp://` for real-time pacing, TCP transport defaults, and low-latency demuxer options.
+
+### Changed — Performance & Efficiency
+- **Off-GUI-Thread HW→CPU Transfer & Reduced CMA Pressure**: Moved `av_hwframe_transfer_data()` onto the per-stream video decoder thread for DRM/non-GLX paths (Raspberry Pi 5 HEVC) and reduced `MAX_PENDING_FRAMES` from `6` to `3`, keeping the GUI thread responsive and releasing hardware surfaces immediately.
+- **Zero-Overhead Debug Logging & Decoder Allocations**: Guarded `logDebug()` behind `isDebugEnabled()`, cached `rttiTypeName<T>()` to eliminate per-call `__cxa_demangle` allocations, reused a scratch `AVFramePtr` in the decoder drain loop, waited on `m_loaderThread` once instead of per packet, and dropped muted audio frames before posting to the GUI thread.
+- **Smarter QML & Settings Performance**: Wrapped the per-viewport diagnostics HUD in a `Loader`, bound `clip` only when zoomed, debounced `QSettings` layout JSON saves (`250 ms`), avoided throwaway `ViewportsLayoutModel` allocations per preset, switched `m_framePaceTimer` to `Qt::CoarseTimer`, and extracted `qmlav` into a shared static library so unit tests no longer recompile it.
+- **Legacy `CCTV_Viewer` Deduplication**: Removed duplicate `CCTV_Viewer` QML modules, legacy singleton registrations, and redundant `.svg`/`.ico` assets (~150 KB binary savings), and fixed `Compact` theme QRC aliasing to point directly at `StreamMatrix`.
+
+### Fixed
+- **AV/FFmpeg Engine**: Fixed `QmlAVDecoder::m_thread` teardown data race, `hwaccel: "auto"` ARM64 Linux `drm` fallback and `avcodec_open2()` software fallback, `QmlAVVideoBuffer_GPU::map()` re-map failure, unchecked `av_frame_get_buffer()` in `swsScale()`, cross-track `clock.leftPts` audio resampling distortion and `AV_NOPTS_VALUE` UB, unchecked `QmlAVResampler` / `AVDictionaryPtr::toString()` returns, `QmlAVPlayer::play()` with `autoLoad=true, autoPlay=false`, non-live `EndOfMedia` infinite loops, `QmlAVWaitingQueue` `takeFront()`/`clear()` race, and `QmlAVHWOutput_VAAPI_GLX` null checks.
+- **C++ Core & Qt Models**: Fixed `Ctrl+C` quitting the app inside text fields (plus bare `M`/`D`/`Space` shortcut collisions), `Context::m_config` dual-singleton UAF hazard, `SingleApplication` UID-based lockfile key, `EventFilter` dangling `m_watched` pointer, `ViewportsLayoutModel::normalize()` Qt Model-View contract & item leaks, `setData()`/`set()` signal wiring, and `resize()`/`remove()` overflow/null guards.
+- **QML UI & JS Utilities**: Fixed `Qt.Key_Delete` leaving `name` and `subUrl` streaming after camera deletion, `Player.qml` reconnect overlay width binding loop, `SideBar.qml` `TextField` binding breakage and wrong-camera `onEditingFinished` overwrites, `SettingsDialog.qml` 1000× `DoubleValidator` range bug, `PresetIndicator.qml` undefined `pressed` & broken `currentIndex` binding, last-preset deletion crash, compact+fullscreen 48px edge click interception, and `utils.js` negative option parsing (`-threads -1`) & `ifLeftToRight()` typo.
+- **Docker, Packaging & CI**: Hardened Docker image with non-root `streammatrix` user, `127.0.0.1:6080` default bind, `-localhost` on `x11vnc`, secure `0600` VNC passwdfile, `git` in builder, `libqt5multimedia5-plugins`, `HEALTHCHECK`, and `entrypoint.sh` trap/GPU-detection fixes; fixed `run.sh` Wayland `DISPLAY` handling, duplicate `.desktop` install, `QT_QML_DEBUG` in Debian `RelWithDebInfo`, synced `debian/control` & `snap/snapcraft.yaml` deps/build flags, and made CI/release workflows prerelease-safe.
+
 ## [2.2.3] - 2026-12-13
 
 > **Release Summary:** Faster, smoother RTSP stream reconnection with last-frame retention on transient drops, retry jitter, and clean stall timer resets.
@@ -256,6 +277,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **User-Isolated Lockfile**: Upgraded `SingleApplication` lockfile path from static `/tmp` to `$XDG_RUNTIME_DIR` with UID hashing for multi-user safety.
 - **Clean Default Configuration**: Removed legacy third-party demo streams and pre-configured low-latency RTSP defaults.
 
+[2.3.0]: https://github.com/ldl805/stream-matrix/compare/v2.2.3...v2.3.0
 [2.2.3]: https://github.com/ldl805/stream-matrix/compare/v2.2.2...v2.2.3
 [2.2.2]: https://github.com/ldl805/stream-matrix/compare/v2.2.1...v2.2.2
 [2.2.1]: https://github.com/ldl805/stream-matrix/compare/v2.2.0...v2.2.1

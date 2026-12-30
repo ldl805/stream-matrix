@@ -43,9 +43,12 @@ function parseOptions(str) {
 
     for (var i = 0; i < tokens.length; i++) {
         var token = tokens[i];
-        if (token.startsWith("-")) {
-            var key = token.slice(1);
-            if (i + 1 < tokens.length && !tokens[i + 1].startsWith("-")) {
+        if (token.startsWith("-") && !isNumeric(token)) {
+            var key = token.replace(/^-+/, "");
+            if (key.length === 0) {
+                continue;
+            }
+            if (i + 1 < tokens.length && (!tokens[i + 1].startsWith("-") || isNumeric(tokens[i + 1]))) {
                 obj[key] = tokens[i + 1];
                 i++;
             } else {
@@ -58,9 +61,13 @@ function parseOptions(str) {
 }
 
 function stringifyOptions(obj) {
+    if (!obj || typeof obj !== "object") {
+        return "";
+    }
     var str = "";
 
     for (var key in obj) {
+        if (!Object.prototype.hasOwnProperty.call(obj, key)) continue;
         if (obj[key] === undefined || obj[key] === null) continue;
         var val = String(obj[key]);
         if (val === "true") {
@@ -77,7 +84,7 @@ function stringifyOptions(obj) {
 
 function ifLeftToRight(leftToRight, rightToLeft) {
     if (rightToLeft === undefined) {
-        leftToRight = false;
+        rightToLeft = false;
     }
 
     return (Qt.application.layoutDirection == Qt.LeftToRight) ? leftToRight : rightToLeft;
@@ -110,6 +117,7 @@ Object.defineProperty(Object, "assignDefault", {
                                   }
 
                                   for (var key in source) {
+                                      if (!Object.prototype.hasOwnProperty.call(source, key)) continue;
                                       if (target[key] === undefined) {
                                         target[key] = source[key];
                                       }

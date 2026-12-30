@@ -9,8 +9,8 @@ import StreamMatrix.Models 1.0
 FocusScope {
     id: root
 
-    property var size: model.size
-    property var model: ViewportsLayoutModel {}
+    property var size: (model && model.size) ? model.size : Qt.size(0, 0)
+    property var model: null
     property string color: "black"
 
     readonly property alias fullScreenIndex: d.fullScreenIndex
@@ -24,7 +24,7 @@ FocusScope {
     QtObject {
         id: d
 
-        property real layoutRatio: (model.size.width > 0 && model.size.height > 0 && model.aspectRatio.width > 0 && model.aspectRatio.height > 0)
+        property real layoutRatio: (model && model.size.width > 0 && model.size.height > 0 && model.aspectRatio.width > 0 && model.aspectRatio.height > 0)
                                    ? (model.aspectRatio.width * model.size.width) / (model.aspectRatio.height * model.size.height)
                                    : (16 / 9);
         property int fullScreenIndex: -1
@@ -32,7 +32,7 @@ FocusScope {
         property int activeFocusIndex: -1
         property int pressAndHoldIndex: -1
         property int selectionIndex1: focusIndex
-        property int selectionIndex2
+        property int selectionIndex2: focusIndex
         property bool multiselect: selectionIndex2 != selectionIndex1
         property int keyModifiers: 0
 
@@ -40,15 +40,15 @@ FocusScope {
         onSelectionIndex1Changed: selectionReset()
 
         function columnFromIndex(index) {
-            return index % root.size.width;
+            return root.size.width > 0 ? (index % root.size.width) : 0;
         }
 
         function rowFromIndex(index) {
-            return Math.floor(index / root.size.width);
+            return root.size.width > 0 ? Math.floor(index / root.size.width) : 0;
         }
 
         function indexFromAddress(column, row) {
-            return row * root.size.width + column;
+            return root.size.width > 0 ? (row * root.size.width + column) : -1;
         }
 
         function selectionTop() {
@@ -64,11 +64,11 @@ FocusScope {
             var right1 = columnFromIndex(selectionIndex1);
             var right2 = columnFromIndex(selectionIndex2);
 
-            if (item1 !== undefined) {
-                right1 += root.get(selectionIndex1).columnSpan;
+            if (item1 !== undefined && item1 !== null) {
+                right1 += item1.columnSpan;
             }
-            if (item2 !== undefined) {
-                right2 += root.get(selectionIndex2).columnSpan;
+            if (item2 !== undefined && item2 !== null) {
+                right2 += item2.columnSpan;
             }
 
             return Math.max(right1, right2);
@@ -80,11 +80,11 @@ FocusScope {
             var bottom1 = rowFromIndex(selectionIndex1);
             var bottom2 = rowFromIndex(selectionIndex2);
 
-            if (item1 !== undefined) {
-                bottom1 += root.get(selectionIndex1).rowSpan;
+            if (item1 !== undefined && item1 !== null) {
+                bottom1 += item1.rowSpan;
             }
-            if (item2 !== undefined) {
-                bottom2 += root.get(selectionIndex2).rowSpan;
+            if (item2 !== undefined && item2 !== null) {
+                bottom2 += item2.rowSpan;
             }
 
             return Math.max(bottom1, bottom2);
@@ -108,8 +108,9 @@ FocusScope {
         function selectionContains(index) {
             var column = columnFromIndex(index);
             var row = rowFromIndex(index);
+            var item = get(index);
 
-            if (get(index) !== undefined && get(index).visible &&
+            if (item !== undefined && item !== null && item.visible &&
                     column >= selectionLeft() && column < selectionRight() &&
                     row >= selectionTop() && row < selectionBottom()) {
                 return true;
@@ -131,10 +132,10 @@ FocusScope {
     GridLayout {
         id: layout
 
-        width: (root.width / root.height <= d.layoutRatio) ? root.width : root.height * d.layoutRatio;
-        height: (root.width / root.height < d.layoutRatio) ? root.width / d.layoutRatio : root.height;
-        columns: root.size.width
-        rows: root.size.height
+        width: (root.height > 0 && root.width / root.height <= d.layoutRatio) ? root.width : root.height * d.layoutRatio;
+        height: (root.height > 0 && root.width / root.height < d.layoutRatio) ? root.width / d.layoutRatio : root.height;
+        columns: Math.max(1, root.size.width)
+        rows: Math.max(1, root.size.height)
         columnSpacing: 0
         rowSpacing: 0
         anchors.centerIn: parent
@@ -168,8 +169,8 @@ FocusScope {
             delegate: Item {
                 id: container
 
-                implicitWidth: (layout.width / root.size.width) * Math.max(viewport.columnSpan, 0)
-                implicitHeight: (layout.height / root.size.height) * Math.max(viewport.rowSpan, 0)
+                implicitWidth: root.size.width > 0 ? (layout.width / root.size.width) * Math.max(viewport.columnSpan, 0) : 0
+                implicitHeight: root.size.height > 0 ? (layout.height / root.size.height) * Math.max(viewport.rowSpan, 0) : 0
                 visible: root.visible && ((model.visible === ViewportsLayoutItem.Visible) ? true : false)
 
                 Layout.fillHeight: true
@@ -195,6 +196,7 @@ FocusScope {
                     property real zoomScale: 1.0
                     property real panX: 0
                     property real panY: 0
+                    property bool draggingPan: false
                     readonly property bool zoomEnabled: fullScreen || (root.size.width === 1 && root.size.height === 1)
 
                     readonly property alias selected: d2.selected
@@ -275,17 +277,37 @@ FocusScope {
                         }
                     }
 
+                    onWidthChanged: clampPan()
+                    onHeightChanged: clampPan()
+
+                    function clampPan() {
+                        if (zoomScale <= 1.0) {
+                            panX = 0;
+                            panY = 0;
+                            return;
+                        }
+                        var vw = Math.max(0, viewport.width - 2);
+                        var vh = Math.max(0, viewport.height - 2);
+                        var minPanX = vw - (vw * zoomScale);
+                        var minPanY = vh - (vh * zoomScale);
+                        panX = Number(panX).clamp(minPanX, 0);
+                        panY = Number(panY).clamp(minPanY, 0);
+                    }
+
                     function resetZoom() {
+                        draggingPan = false;
                         zoomScale = 1.0;
                         panX = 0;
                         panY = 0;
                     }
 
                     Keys.onPressed: {
-                        var fullScreenKey = QT_TR_NOOP("F", "Shortcut");
+                        d.keyModifiers = event.modifiers;
+                        var fullScreenKey = qsTr("F", "Shortcut");
                         var handled = false;
-                        if (event.text.toUpperCase() === fullScreenKey ||
-                            event.text.toUpperCase() === qsTr(fullScreenKey)) {
+                        if (event.modifiers === Qt.NoModifier &&
+                            (event.text.toUpperCase() === "F" ||
+                             event.text.toUpperCase() === fullScreenKey.toUpperCase())) {
                             fullScreen = expandable ? !fullScreen : false;
                             d.selectionReset();
                             handled = true;
@@ -294,9 +316,15 @@ FocusScope {
                         function keyNavigationHandler(keyNavigationCallback) {
                             if (!fullScreen) {
                                 if (d.activeFocusIndex >= 0 && d.keyModifiers & Qt.ShiftModifier) {
-                                    d.selectionIndex2 = keyNavigationCallback(d.selectionIndex2);
+                                    var nextSel = keyNavigationCallback(d.selectionIndex2);
+                                    if (nextSel >= 0 && root.get(nextSel)) {
+                                        d.selectionIndex2 = nextSel;
+                                    }
                                 } else {
-                                    root.get(keyNavigationCallback(model.index)).forceActiveFocus();
+                                    var target = root.get(keyNavigationCallback(model.index));
+                                    if (target) {
+                                        target.forceActiveFocus();
+                                    }
                                 }
                             }
                         }
@@ -309,13 +337,16 @@ FocusScope {
                             break;
                         case Qt.Key_Up:
                             function keyUpCallback(index) {
-                                var topIndex = root.get(index).topIndex;
+                                var cur = root.get(index);
+                                if (!cur) return index;
+                                var topIndex = cur.topIndex;
+                                var target = root.get(topIndex);
 
-                                if (topIndex !== index) {
-                                    root.get(topIndex).cursorColumnOffset =
-                                            d.columnFromIndex(index) + root.get(index).cursorColumnOffset - d.columnFromIndex(topIndex);
+                                if (topIndex !== index && target) {
+                                    target.cursorColumnOffset =
+                                            d.columnFromIndex(index) + cur.cursorColumnOffset - d.columnFromIndex(topIndex);
                                 } else {
-                                    root.get(index).cursorRowOffset = Math.max(root.get(index).cursorRowOffset - 1, 0);
+                                    cur.cursorRowOffset = Math.max(cur.cursorRowOffset - 1, 0);
                                 }
 
                                 return topIndex;
@@ -326,13 +357,16 @@ FocusScope {
                             break;
                         case Qt.Key_Down:
                             function keyDownCallback(index) {
-                                var bottomIndex = root.get(index).bottomIndex;
+                                var cur = root.get(index);
+                                if (!cur) return index;
+                                var bottomIndex = cur.bottomIndex;
+                                var target = root.get(bottomIndex);
 
-                                if (bottomIndex !== index) {
-                                    root.get(bottomIndex).cursorColumnOffset =
-                                            d.columnFromIndex(index) + root.get(index).cursorColumnOffset - d.columnFromIndex(bottomIndex);
+                                if (bottomIndex !== index && target) {
+                                    target.cursorColumnOffset =
+                                            d.columnFromIndex(index) + cur.cursorColumnOffset - d.columnFromIndex(bottomIndex);
                                 } else {
-                                    root.get(index).cursorRowOffset = Math.min(root.get(index).cursorRowOffset + 1, root.get(index).rowSpan - 1);
+                                    cur.cursorRowOffset = Math.min(cur.cursorRowOffset + 1, cur.rowSpan - 1);
                                 }
 
                                 return bottomIndex;
@@ -343,13 +377,16 @@ FocusScope {
                             break;
                         case Qt.Key_Right:
                             function keyRightCallback(index) {
-                                var rightIndex = root.get(index).rightIndex;
+                                var cur = root.get(index);
+                                if (!cur) return index;
+                                var rightIndex = cur.rightIndex;
+                                var target = root.get(rightIndex);
 
-                                if (rightIndex !== index) {
-                                    root.get(rightIndex).cursorRowOffset =
-                                            d.rowFromIndex(index) + root.get(index).cursorRowOffset - d.rowFromIndex(rightIndex);
+                                if (rightIndex !== index && target) {
+                                    target.cursorRowOffset =
+                                            d.rowFromIndex(index) + cur.cursorRowOffset - d.rowFromIndex(rightIndex);
                                 } else {
-                                    root.get(index).cursorColumnOffset = Math.min(root.get(index).cursorColumnOffset + 1, root.get(index).columnSpan - 1);
+                                    cur.cursorColumnOffset = Math.min(cur.cursorColumnOffset + 1, cur.columnSpan - 1);
                                 }
 
                                 return rightIndex;
@@ -360,13 +397,16 @@ FocusScope {
                             break;
                         case Qt.Key_Left:
                             function keyLeftCallback(index) {
-                                var leftIndex = root.get(index).leftIndex;
+                                var cur = root.get(index);
+                                if (!cur) return index;
+                                var leftIndex = cur.leftIndex;
+                                var target = root.get(leftIndex);
 
-                                if (leftIndex !== index) {
-                                    root.get(leftIndex).cursorRowOffset =
-                                            d.rowFromIndex(index) + root.get(index).cursorRowOffset - d.rowFromIndex(leftIndex);
+                                if (leftIndex !== index && target) {
+                                    target.cursorRowOffset =
+                                            d.rowFromIndex(index) + cur.cursorRowOffset - d.rowFromIndex(leftIndex);
                                 } else {
-                                    root.get(index).cursorColumnOffset = Math.max(root.get(index).cursorColumnOffset - 1, 0);
+                                    cur.cursorColumnOffset = Math.max(cur.cursorColumnOffset - 1, 0);
                                 }
 
                                 return leftIndex;
@@ -422,44 +462,75 @@ FocusScope {
                         }
 
                         function spanningIndex(column, row) {
-                            var spanningIndex = d.indexFromAddress(column, row);
+                            var idx = d.indexFromAddress(column, row);
 
-                            if (spanningIndex !== model.index) {
-                                var spanningItem = root.get(spanningIndex);
+                            if (idx !== model.index && root.model) {
+                                var spanningModelItem = root.model.get(idx);
 
-                                if (spanningItem !== undefined && !spanningItem.visible) {
-                                    spanningIndex = d.indexFromAddress(d.columnFromIndex(spanningIndex) + spanningItem.columnSpan,
-                                                                       d.rowFromIndex(spanningIndex) + spanningItem.rowSpan);
+                                if (spanningModelItem && spanningModelItem.visible === ViewportsLayoutItem.Hidden) {
+                                    idx = d.indexFromAddress(d.columnFromIndex(idx) + spanningModelItem.columnSpan,
+                                                             d.rowFromIndex(idx) + spanningModelItem.rowSpan);
                                 }
                             }
 
-                            return spanningIndex;
+                            return idx;
                         }
                     }
 
                     MouseArea {
                         anchors.fill: parent
-                        
+
+                        property real panStartMouseX: 0
+                        property real panStartMouseY: 0
+                        property real panStartX: 0
+                        property real panStartY: 0
+
                         // Enable wheel events for zooming
                         acceptedButtons: Qt.LeftButton
+                        cursorShape: (viewport.zoomEnabled && viewport.zoomScale > 1.0)
+                                     ? (viewport.draggingPan ? Qt.ClosedHandCursor : Qt.OpenHandCursor)
+                                     : Qt.ArrowCursor
 
                         onPressed: {
-                            if (d.activeFocusIndex >= 0 && d.keyModifiers & Qt.ShiftModifier) {
+                            d.keyModifiers = mouse.modifiers;
+                            if (viewport.zoomEnabled && viewport.zoomScale > 1.0 && !(mouse.modifiers & Qt.ShiftModifier)) {
+                                viewport.forceActiveFocus();
+                                d.selectionReset();
+                                viewport.draggingPan = true;
+                                panStartMouseX = mouse.x;
+                                panStartMouseY = mouse.y;
+                                panStartX = viewport.panX;
+                                panStartY = viewport.panY;
+                            } else if (d.activeFocusIndex >= 0 && d.keyModifiers & Qt.ShiftModifier) {
                                 d.selectionIndex2 = model.index;
                             } else {
                                 viewport.forceActiveFocus();
                                 d.selectionReset();
                             }
                         }
+                        onPositionChanged: {
+                            d.keyModifiers = mouse.modifiers;
+                            if (viewport.draggingPan && viewport.zoomEnabled && viewport.zoomScale > 1.0) {
+                                viewport.panX = panStartX + (mouse.x - panStartMouseX);
+                                viewport.panY = panStartY + (mouse.y - panStartMouseY);
+                                viewport.clampPan();
+                            } else {
+                                mouseMoveHandler();
+                            }
+                        }
+                        onReleased: {
+                            d.keyModifiers = mouse.modifiers;
+                            viewport.draggingPan = false;
+                        }
+                        onCanceled: viewport.draggingPan = false
                         onPressAndHold: d2.setCurrentIndex("pressAndHoldIndex", true)
                         onDoubleClicked: {
+                            d.keyModifiers = mouse.modifiers;
+                            viewport.draggingPan = false;
                             viewport.fullScreen = viewport.expandable ? !viewport.fullScreen : false;
                             d.selectionReset();
                         }
 
-                        onMouseXChanged: mouseMoveHandler()
-                        onMouseYChanged: mouseMoveHandler()
-                        
                         // Handle mousewheel zoom when in fullscreen (requires CTRL modifier)
                         onWheel: {
                             if (wheel.modifiers & Qt.ControlModifier) {
@@ -477,8 +548,8 @@ FocusScope {
                                     newScale = Number(newScale).clamp(1.0, 10.0);
 
                                     if (newScale !== viewport.zoomScale) {
-                                        var mouseX = wheel.x;
-                                        var mouseY = wheel.y;
+                                        var mouseX = wheel.x - 1;
+                                        var mouseY = wheel.y - 1;
 
                                         var imageX = (mouseX - viewport.panX) / viewport.zoomScale;
                                         var imageY = (mouseY - viewport.panY) / viewport.zoomScale;
@@ -488,13 +559,7 @@ FocusScope {
                                         viewport.panX = mouseX - imageX * newScale;
                                         viewport.panY = mouseY - imageY * newScale;
 
-                                        var minPanX = viewport.width - (viewport.width * newScale);
-                                        var maxPanX = 0;
-                                        var minPanY = viewport.height - (viewport.height * newScale);
-                                        var maxPanY = 0;
-
-                                        viewport.panX = Number(viewport.panX).clamp(minPanX, maxPanX);
-                                        viewport.panY = Number(viewport.panY).clamp(minPanY, maxPanY);
+                                        viewport.clampPan();
                                     }
                                 }
 
@@ -503,6 +568,9 @@ FocusScope {
                         }
 
                         function mouseMoveHandler() {
+                            if (!pressed || viewport.draggingPan) {
+                                return;
+                            }
                             if (!containsMouse) {
                                 var selectionIndex2 = viewport.indexAt(mouseX, mouseY);
 
@@ -522,7 +590,7 @@ FocusScope {
 
                         color: root.color
                         anchors.fill: parent
-                        clip: true
+                        clip: viewport.zoomEnabled && viewport.zoomScale > 1.0
 
                         Player {
                             id: player
@@ -532,30 +600,17 @@ FocusScope {
                             cameraTitle: d2.name
                             showDiagnostics: viewSettings.showDiagnostics
                             source: d2.activeSource
-                            volume: Math.max(viewport.volume, root.fullScreenIndex === index && viewportSettings.unmuteWhenFullScreen)
+                            volume: Math.max(viewport.volume, root.fullScreenIndex === model.index && viewportSettings.unmuteWhenFullScreen)
                             presentationEnabled: root.fullScreenIndex < 0 || root.fullScreenIndex === model.index
                             avOptions: viewport.avFormatOptions
                             loops: MediaPlayer.Infinite
-                            
-                            // Apply zoom transformation when zoom is enabled
-                            scale: viewport.zoomEnabled ? viewport.zoomScale : 1.0
-                            transformOrigin: Item.TopLeft
-                            
-                            x: viewport.zoomEnabled ? viewport.panX : 0
-                            y: viewport.zoomEnabled ? viewport.panY : 0
-                            
+                            zoomScale: viewport.zoomEnabled ? viewport.zoomScale : 1.0
+                            panX: viewport.zoomEnabled ? viewport.panX : 0
+                            panY: viewport.zoomEnabled ? viewport.panY : 0
+                            animateZoom: !viewport.draggingPan
+
                             width: parent.width
                             height: parent.height
-                            
-                            Behavior on scale {
-                                NumberAnimation { duration: 100; easing.type: Easing.OutQuad }
-                            }
-                            Behavior on x {
-                                NumberAnimation { duration: 100; easing.type: Easing.OutQuad }
-                            }
-                            Behavior on y {
-                                NumberAnimation { duration: 100; easing.type: Easing.OutQuad }
-                            }
                         }
                     }
 
@@ -602,6 +657,9 @@ FocusScope {
                     function indexAt(x, y) {
                         for (var i = 0; i < repeater.count; ++i) {
                             var itemTo = repeater.itemAt(i);
+                            if (!itemTo || !itemTo.visible) {
+                                continue;
+                            }
 
                             if (i === model.index) {
                                 if (contains(Qt.point(x, y))) {
@@ -628,11 +686,18 @@ FocusScope {
 
         switch (event.key) {
         case Qt.Key_Delete:
-            for (var i = 0; i < root.size.width * root.size.height; ++i) {
-                if (root.get(i).selected) {
-                    model.get(i).url = "";
-                    model.get(i).volume = 0;
-                    model.get(i).avFormatOptions = layoutsCollectionSettings.toJSValue("defaultAVFormatOptions");
+            if (model) {
+                var count = model.count;
+                for (var i = 0; i < count; ++i) {
+                    var vp = root.get(i);
+                    var item = model.get(i);
+                    if (vp && vp.selected && item) {
+                        item.name = "";
+                        item.url = "";
+                        item.subUrl = "";
+                        item.volume = 0;
+                        item.avFormatOptions = {};
+                    }
                 }
             }
             event.accepted = true;
@@ -660,6 +725,9 @@ FocusScope {
     function indexAt(x, y) {
         for (var i = 0; i < repeater.count; ++i) {
             var itemTo = repeater.itemAt(i);
+            if (!itemTo || !itemTo.visible) {
+                continue;
+            }
             var mappedPoint = mapToItem(itemTo, x, y);
 
             if (itemTo.contains(mappedPoint)) {
@@ -671,11 +739,17 @@ FocusScope {
     }
 
     function mergeCells(testMode) {
+        if (!model) {
+            return false;
+        }
         var topLeftIndex = d.indexFromAddress(d.selectionLeft(), d.selectionTop());
         if (topLeftIndex < 0 || topLeftIndex >= model.count) {
             return false;
         }
         var topLeftElement = model.get(topLeftIndex);
+        if (!topLeftElement) {
+            return false;
+        }
 
         if (d.selectionWidth() !== d.selectionHeight() ||
             d.selectionWidth() <= 0 || d.selectionHeight() <= 0 ||

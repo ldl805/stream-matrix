@@ -14,16 +14,12 @@ set(RUN_TARGET run_unit_tests)
 
 file(GLOB TESTS CONFIGURE_DEPENDS "*.h" "*.cpp")
 
-add_executable(${BUILD_TARGET} ${TESTS} ${QMLAV_FILES})
+add_executable(${BUILD_TARGET} ${TESTS})
 
-target_link_libraries(${BUILD_TARGET} PRIVATE GTest::GTest GTest::Main)
-foreach (ITEM ${QT_LINK_DEPENDENCIES})
-    target_link_libraries(${BUILD_TARGET} PRIVATE Qt${QT_VERSION_MAJOR}::${ITEM})
-endforeach()
-target_link_libraries(${BUILD_TARGET} PRIVATE ${QMLAV_LINK_DEPENDENCIES})
+target_link_libraries(${BUILD_TARGET} PRIVATE qmlav GTest::GTest GTest::Main)
 
 gtest_add_tests(TARGET ${BUILD_TARGET})
 
-add_custom_target(${RUN_TARGET} ALL
+add_custom_target(${RUN_TARGET}
     COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure
     DEPENDS ${BUILD_TARGET})

@@ -82,13 +82,13 @@ protected:
     int column(int index) const { return m_columns > 0 ? (index % m_columns) : 0; }
     int row(int index) const { return m_columns > 0 ? (index / m_columns) : 0; }
 
+private slots:
+    void onItemChanged();
+
 private:
-    template<class T>
-    const T& clamp(const T& v, const T& lo, const T& hi)
-    {
-        Q_ASSERT(!(hi < lo));
-        return (v < lo) ? lo : (hi < v) ? hi : v;
-    }
+    static constexpr int kMaxGridDimension = 16;
+
+    void resizeItems(int count);
 
     int m_columns;
     int m_rows;

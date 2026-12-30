@@ -24,7 +24,14 @@ QmlAVFrame::~QmlAVFrame()
     if (m_context) {
         assert(decoder()->counters().frameQueueLength > 0);
 
-        m_context->clock.leftPts = pts();
+        const int64_t curPts = pts();
+        if (curPts != AV_NOPTS_VALUE) {
+            if (m_type == TypeVideo) {
+                m_context->clock.videoLeftPts = curPts;
+            } else if (m_type == TypeAudio) {
+                m_context->clock.audioLeftPts = curPts;
+            }
+        }
         decoder()->counters().frameQueueLength -= 1;
     }
 }
@@ -61,14 +68,14 @@ int64_t QmlAVFrame::startPts() const
 
 int64_t QmlAVFrame::pts() const
 {
-    int64_t pts = 0;
-    if (m_avFrame->pts != AV_NOPTS_VALUE) {
-        pts = m_avFrame->pts;
-    } else {
-        pts = m_avFrame->best_effort_timestamp;
+    int64_t rawPts = m_avFrame->pts != AV_NOPTS_VALUE
+                         ? m_avFrame->pts
+                         : m_avFrame->best_effort_timestamp;
+    if (rawPts == AV_NOPTS_VALUE) {
+        return AV_NOPTS_VALUE;
     }
 
-    return pts * timeBaseUs();
+    return static_cast<int64_t>(rawPts * timeBaseUs());
 }
 
 QmlAVVideoFrame::QmlAVVideoFrame(const AVFramePtr &avFrame, const std::shared_ptr<QmlAVMediaContextHolder> &context)
@@ -149,11 +156,14 @@ QmlAVAudioFrame::QmlAVAudioFrame(const AVFramePtr &avFrame, const std::shared_pt
     if (isValid()) {
         double compensationFactor = 1.0;
 
-        int64_t leftPts = context->clock.leftPts;
-        if (leftPts) {
-            auto delta = pts() - leftPts;
-            if (delta > AUDIO_LATENCY_LIMIT) {
-                compensationFactor = 0.98; // -2%
+        int64_t leftPts = context->clock.audioLeftPts;
+        if (leftPts > 0) {
+            const int64_t curPts = pts();
+            if (curPts != AV_NOPTS_VALUE) {
+                auto delta = curPts - leftPts;
+                if (delta > AUDIO_LATENCY_LIMIT) {
+                    compensationFactor = 0.98; // -2%
+                }
             }
         }
 
@@ -174,7 +184,13 @@ bool QmlAVAudioFrame::isValid() const
 
 size_t QmlAVAudioFrame::readData(uint8_t *data, size_t maxSize)
 {
+    if (!data || !m_buffer || maxSize == 0) {
+        return 0;
+    }
     auto size = std::min(dataSize(), maxSize);
+    if (size == 0) {
+        return 0;
+    }
     memcpy(data, m_buffer + m_dataBegin, size);
     m_dataBegin += size;
     return size;

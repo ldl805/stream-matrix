@@ -46,7 +46,6 @@ const std::vector<QmlAVPixelFormat::PixelFormatMap> QmlAVPixelFormat::m_pixelFor
 //    {, QVideoFrame::Format_CameraRaw},
 //    {, QVideoFrame::Format_AdobeDng},
 #if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
-    {AV_PIX_FMT_BGR32, QVideoFrame::Format_ABGR32},
     {AV_PIX_FMT_YUV422P, QVideoFrame::Format_YUV422P, true}
 #endif
 };
@@ -168,23 +167,18 @@ QmlAVColorSpace::operator QVideoSurfaceFormat::YCbCrColorSpace() const
 
 QAudioFormat::SampleType QmlAVSampleFormat::audioFormatFromAVFormat(AVSampleFormat sampleFormat)
 {
-    QMap<AVSampleFormat, QAudioFormat::SampleType> sampleFormatMap {
-        {AV_SAMPLE_FMT_U8, QAudioFormat::UnSignedInt},  // unsigned 8 bits, packed or interleaved
-        {AV_SAMPLE_FMT_S16, QAudioFormat::SignedInt},   // signed 16 bits
-        {AV_SAMPLE_FMT_S32, QAudioFormat::SignedInt},   // signed 32 bits
-        {AV_SAMPLE_FMT_FLT, QAudioFormat::Float},       // float
-        {AV_SAMPLE_FMT_DBL, QAudioFormat::Float}/*,     // double
-
-        {AV_SAMPLE_FMT_U8P, },                          // unsigned 8 bits, planar
-        {AV_SAMPLE_FMT_S16P, },                         // signed 16 bits
-        {AV_SAMPLE_FMT_S32P, },                         // signed 32 bits
-        {AV_SAMPLE_FMT_FLTP, },                         // float
-        {AV_SAMPLE_FMT_DBLP, },                         // double
-        {AV_SAMPLE_FMT_S64, },                          // signed 64 bits
-        {AV_SAMPLE_FMT_S64P, }                          // signed 64 bits*/
-    };
-
-    return sampleFormatMap.value(sampleFormat, QAudioFormat::Unknown);
+    switch (sampleFormat) {
+    case AV_SAMPLE_FMT_U8:
+        return QAudioFormat::UnSignedInt;  // unsigned 8 bits, packed or interleaved
+    case AV_SAMPLE_FMT_S16:
+    case AV_SAMPLE_FMT_S32:
+        return QAudioFormat::SignedInt;    // signed 16/32 bits
+    case AV_SAMPLE_FMT_FLT:
+    case AV_SAMPLE_FMT_DBL:
+        return QAudioFormat::Float;        // float / double
+    default:
+        return QAudioFormat::Unknown;
+    }
 }
 
 #ifndef QT_NO_DEBUG_STREAM

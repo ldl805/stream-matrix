@@ -9,8 +9,6 @@
         <file>src/SideBarItem.qml</file>
         <file>images/stream-matrix.svg</file>
         <file>images/stream-matrix.ico</file>
-        <file>images/cctv-viewer.svg</file>
-        <file>images/cctv-viewer.ico</file>
         <file>images/menu-viewport.svg</file>
         <file>images/menu-tools.svg</file>
         <file>images/menu-settings.svg</file>
@@ -22,22 +20,12 @@
         <file>src/imports/StreamMatrix/Utils/utils.js</file>
         <file>src/imports/StreamMatrix/Themes/qmldir</file>
         <file>src/imports/StreamMatrix/Themes/Compact.qml</file>
-        <file alias="StreamMatrix/Themes/Compact/Button.qml">src/imports/StreamMatrix/Themes/Compact/Button.qml</file>
-        <file alias="StreamMatrix/Themes/Compact/Frame.qml">src/imports/StreamMatrix/Themes/Compact/Frame.qml</file>
-        <file alias="StreamMatrix/Themes/Compact/GroupBox.qml">src/imports/StreamMatrix/Themes/Compact/GroupBox.qml</file>
-        <file alias="StreamMatrix/Themes/Compact/TextField.qml">src/imports/StreamMatrix/Themes/Compact/TextField.qml</file>
-        <file alias="StreamMatrix/Themes/Compact/CheckBox.qml">src/imports/StreamMatrix/Themes/Compact/CheckBox.qml</file>
-        <file alias="StreamMatrix/Themes/Compact/ToolTip.qml">src/imports/StreamMatrix/Themes/Compact/ToolTip.qml</file>
-        <file>src/imports/CCTV_Viewer/Utils/qmldir</file>
-        <file>src/imports/CCTV_Viewer/Utils/utils.js</file>
-        <file>src/imports/CCTV_Viewer/Themes/qmldir</file>
-        <file>src/imports/CCTV_Viewer/Themes/Compact.qml</file>
-        <file alias="Compact/Button.qml">src/imports/CCTV_Viewer/Themes/Compact/Button.qml</file>
-        <file alias="Compact/Frame.qml">src/imports/CCTV_Viewer/Themes/Compact/Frame.qml</file>
-        <file alias="Compact/GroupBox.qml">src/imports/CCTV_Viewer/Themes/Compact/GroupBox.qml</file>
-        <file alias="Compact/TextField.qml">src/imports/CCTV_Viewer/Themes/Compact/TextField.qml</file>
-        <file alias="Compact/CheckBox.qml">src/imports/CCTV_Viewer/Themes/Compact/CheckBox.qml</file>
-        <file alias="Compact/ToolTip.qml">src/imports/CCTV_Viewer/Themes/Compact/ToolTip.qml</file>
+        <file alias="Compact/Button.qml">src/imports/StreamMatrix/Themes/Compact/Button.qml</file>
+        <file alias="Compact/Frame.qml">src/imports/StreamMatrix/Themes/Compact/Frame.qml</file>
+        <file alias="Compact/GroupBox.qml">src/imports/StreamMatrix/Themes/Compact/GroupBox.qml</file>
+        <file alias="Compact/TextField.qml">src/imports/StreamMatrix/Themes/Compact/TextField.qml</file>
+        <file alias="Compact/CheckBox.qml">src/imports/StreamMatrix/Themes/Compact/CheckBox.qml</file>
+        <file alias="Compact/ToolTip.qml">src/imports/StreamMatrix/Themes/Compact/ToolTip.qml</file>
         <file>images/github.svg</file>
         <file>src/PresetIndicator.qml</file>
         <file>images/play.svg</file>

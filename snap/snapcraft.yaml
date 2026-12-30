@@ -1,6 +1,6 @@
 name: stream-matrix
-version: '2.2.3+git'
-license: GPL-3.0
+version: '2.3.0+git'
+license: GPL-3.0-or-later
 
 icon: images/stream-matrix.svg
 title: StreamMatrix
@@ -10,7 +10,7 @@ description: |
   video streams. Designed for high performance and low latency.
   Based on ffmpeg.
 website: https://github.com/ldl805/stream-matrix
-contact: mailto:justinliedel@gmail.com
+contact: mailto:liedel@gmail.com
 issues: https://github.com/ldl805/stream-matrix/issues
 source-code: https://github.com/ldl805/stream-matrix
 
@@ -64,7 +64,7 @@ apps:
       - bin/graphics-core22-wrapper
       - bin/desktop-launch
     command: usr/bin/stream-matrix
-    desktop: usr/share/applications/stream-matrix.desktop
+    desktop: usr/share/applications/org.streammatrix.StreamMatrix.desktop
     plugs:
       - audio-playback
       - camera
@@ -106,7 +106,6 @@ parts:
       #- libqt5gui5
       - libgdk-pixbuf2.0-0
       - libqt5svg5 # For loading icon themes which are svg
-      - locales-all
       - xdg-user-dirs
       - fcitx-frontend-qt5
     organize:
@@ -126,12 +125,14 @@ parts:
     after: [desktop-qt5, qt5-gtk-platform, qt5-kde-platform]
     plugin: cmake
     cmake-parameters:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_TESTING=OFF
       - -DPACKAGER=SNAP
     source: .
     override-pull: |
-      snapcraftctl pull
+      craftctl default
       # Point icon to the correct location
-      sed -i.bak -i -e 's|Icon=stream-matrix|Icon=/usr/share/pixmaps/stream-matrix.svg|g' stream-matrix.desktop
+      sed -i -e 's|Icon=org.streammatrix.StreamMatrix|Icon=/usr/share/pixmaps/stream-matrix.svg|g' org.streammatrix.StreamMatrix.desktop
     build-packages:
       - build-essential
       - libva-dev
@@ -169,6 +170,7 @@ parts:
       - libx11-6
       - libqt5multimedia5-plugins
       - qtwayland5
+      - qml-module-qtquick2
       - qml-module-qtquick-layouts
       - qml-module-qtqml-models2
       - qml-module-qtquick-controls
@@ -178,6 +180,4 @@ parts:
       - qml-module-qt-labs-settings
       - qml-module-qtmultimedia
     organize:
-      usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/blas/*: usr/lib/
-      usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/lapack/*: usr/lib/
       usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/pulseaudio/*: usr/lib/

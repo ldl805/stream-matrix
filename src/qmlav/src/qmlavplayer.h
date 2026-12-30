@@ -48,7 +48,7 @@ class QmlAVPlayer : public QObject, public QQmlParserStatus
     QMLAV_PROPERTY_READONLY(int, framesDiscarded, framesDiscardedChanged) = 0;
 
     // Auto-Reconnect watchdog properties
-    QMLAV_PROPERTY(bool, autoReconnect, setAutoReconnect, autoReconnectChanged) = true;
+    QMLAV_PROPERTY_DECL(bool, autoReconnect, setAutoReconnect, autoReconnectChanged) = true;
     QMLAV_PROPERTY_READONLY(bool, reconnecting, reconnectingChanged) = false;
     QMLAV_PROPERTY_READONLY(int, reconnectAttempt, reconnectAttemptChanged) = 0;
     QMLAV_PROPERTY(int, reconnectInterval, setReconnectInterval, reconnectIntervalChanged) = 1500;
@@ -109,7 +109,6 @@ private:
     bool m_complete;
     QmlAVDemuxer *m_demuxer;
     QAbstractVideoSurface *m_videoSurface;
-    QTimer m_playTimer;
     QTimer m_reconnectTimer;
     QTimer m_metricsTimer;
     QTimer m_framePaceTimer;
@@ -118,6 +117,8 @@ private:
     std::deque<std::shared_ptr<QmlAVVideoFrame>> m_pendingVideoFrames;
     std::atomic<bool> m_videoFrameQueued{false};
     std::atomic<bool> m_presentationEnabledAtom{true};
+    std::atomic<bool> m_reconnectingAtom{false};
+    std::atomic<bool> m_audioEnabledAtom{false};
     std::atomic<bool> m_sawVideoFrameSinceMetrics{false};
     std::atomic<int> m_supersededVideoFrames{0};
 

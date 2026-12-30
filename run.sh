@@ -11,12 +11,8 @@ if [ -z "$WAYLAND_DISPLAY" ] && [ -S "$XDG_RUNTIME_DIR/wayland-0" ]; then
     export WAYLAND_DISPLAY=wayland-0
 fi
 
-if [ -z "$DISPLAY" ]; then
-    if [ -S "/tmp/.X11-unix/X0" ]; then
-        export DISPLAY=:0
-    elif [ -n "$WAYLAND_DISPLAY" ]; then
-        export DISPLAY=:0
-    fi
+if [ -z "$DISPLAY" ] && [ -S "/tmp/.X11-unix/X0" ]; then
+    export DISPLAY=:0
 fi
 
 # Allow Qt to use Wayland or fallback to X11 (xcb) seamlessly
@@ -35,12 +31,12 @@ done
 SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_SOURCE")" && pwd)"
 
 BINARY="$SCRIPT_DIR/build/stream-matrix"
-if [ ! -f "$BINARY" ] && [ -f "/usr/bin/stream-matrix" ]; then
+if [ ! -x "$BINARY" ] && [ -x "/usr/bin/stream-matrix" ]; then
     BINARY="/usr/bin/stream-matrix"
 fi
 
-if [ ! -f "$BINARY" ]; then
-    echo "StreamMatrix binary not found at $BINARY. Please build first." >&2
+if [ ! -x "$BINARY" ]; then
+    echo "StreamMatrix binary not found or not executable at $BINARY. Please build first." >&2
     exit 1
 fi
 

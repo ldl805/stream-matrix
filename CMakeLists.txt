@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.14)
 
 set(VER_MAJ 2)
-set(VER_MIN 2)
-set(VER_PAT 3)
+set(VER_MIN 3)
+set(VER_PAT 0)
 # set(REL_STATUS "alpha")
 
 set(APP_NAME "StreamMatrix")
@@ -24,11 +24,14 @@ endif()
 ### Packager and Git commit
 execute_process(COMMAND git -C ${CMAKE_SOURCE_DIR} log --pretty=format:%h -n 1
     OUTPUT_VARIABLE GIT_COMMIT
+    OUTPUT_STRIP_TRAILING_WHITESPACE
     ERROR_QUIET
 )
 
 if (EXISTS "${CMAKE_SOURCE_DIR}/debian/git-build-recipe.manifest")
-    set(PACKAGER "PPA")
+    if (NOT DEFINED PACKAGER)
+        set(PACKAGER "PPA")
+    endif()
 
     if ("${GIT_COMMIT}" STREQUAL "")
         file(READ "${CMAKE_SOURCE_DIR}/debian/git-build-recipe.manifest" PPA_MANIFEST)
@@ -151,30 +154,25 @@ enable_testing()
 add_subdirectory(src/qmlav)
 
 if (ANDROID)
-    add_library(stream-matrix SHARED ${PROJ_FILES} ${QMLAV_FILES})
-
-    target_include_directories(stream-matrix PRIVATE "${CMAKE_SOURCE_DIR}/src/qmlav/3rd/FFmpeg/ffbuild/${ANDROID_ABI}/include")
-    target_link_directories(stream-matrix PRIVATE "${CMAKE_SOURCE_DIR}/src/qmlav/3rd/FFmpeg/ffbuild/${ANDROID_ABI}/lib")
+    add_library(stream-matrix SHARED ${PROJ_FILES})
 elseif (WIN32)
     list(APPEND PROJ_FILES win32.rc)
-    add_executable(stream-matrix WIN32 ${PROJ_FILES} ${QMLAV_FILES})
+    add_executable(stream-matrix WIN32 ${PROJ_FILES})
 else()
-    add_executable(stream-matrix ${PROJ_FILES} ${QMLAV_FILES})
+    add_executable(stream-matrix ${PROJ_FILES})
 endif()
 
-target_include_directories(stream-matrix PRIVATE ${QMLAV_INCLUDE})
-
 target_compile_definitions(stream-matrix
-    PRIVATE $<$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>:QT_QML_DEBUG>)
+    PRIVATE $<$<CONFIG:Debug>:QT_QML_DEBUG>)
 
 foreach (ITEM ${QT_LINK_DEPENDENCIES})
     target_link_libraries(stream-matrix PRIVATE Qt5::${ITEM})
 endforeach()
-target_link_libraries(stream-matrix PRIVATE ${QMLAV_LINK_DEPENDENCIES})
+target_link_libraries(stream-matrix PRIVATE qmlav)
 
 set_directory_properties(PROPERTIES CLEAN_NO_CUSTOM true)
-set_source_files_properties(${TS_FILES} PROPERTIES OUTPUT_LOCATION "${CMAKE_SOURCE_DIR}/translations")
-qt5_create_translation(QM_FILES ${CMAKE_SOURCE_DIR} ${TS_FILES})
+set_source_files_properties(${TS_FILES} PROPERTIES OUTPUT_LOCATION "${CMAKE_CURRENT_BINARY_DIR}/translations")
+qt5_add_translation(QM_FILES ${TS_FILES})
 
 if (UNIX AND NOT ANDROID)
     include(GNUInstallDirs)
@@ -183,7 +181,7 @@ if (UNIX AND NOT ANDROID)
     install(FILES "images/stream-matrix.svg"
             DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps"
             RENAME "org.streammatrix.StreamMatrix.svg")
-    install(FILES "stream-matrix.desktop" "org.streammatrix.StreamMatrix.desktop" DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+    install(FILES "org.streammatrix.StreamMatrix.desktop" DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
     install(FILES "org.streammatrix.StreamMatrix.metainfo.xml" DESTINATION "${CMAKE_INSTALL_DATADIR}/metainfo")
 
     set(CPACK_PACKAGE_NAME "stream-matrix")
@@ -198,7 +196,7 @@ if (UNIX AND NOT ANDROID)
     set(CPACK_DEBIAN_PACKAGE_MAINTAINER "ldl805 <liedel@gmail.com>")
     set(CPACK_DEBIAN_PACKAGE_SECTION "video")
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-    set(CPACK_DEBIAN_PACKAGE_DEPENDS "qml-module-qtquick2, qml-module-qtquick-layouts, qml-module-qtquick-controls, qml-module-qtquick-controls2, qml-module-qtquick-dialogs, qml-module-qtquick-window2, qml-module-qt-labs-settings, qml-module-qtmultimedia, qml-module-qtgraphicaleffects")
+    set(CPACK_DEBIAN_PACKAGE_DEPENDS "libqt5svg5, libqt5multimedia5-plugins, qml-module-qtquick2, qml-module-qtqml-models2, qml-module-qtquick-layouts, qml-module-qtquick-controls, qml-module-qtquick-controls2, qml-module-qtquick-dialogs, qml-module-qtquick-window2, qml-module-qt-labs-settings, qml-module-qtmultimedia, qml-module-qtgraphicaleffects")
     include(CPack)
 elseif (WIN32)
     install(TARGETS stream-matrix RUNTIME DESTINATION .)
@@ -223,6 +221,9 @@ elseif (WIN32)
                         \"\${EXE_PATH}\"
                     RESULT_VARIABLE WINDEPLOYQT_RES
                 )
+                if(NOT WINDEPLOYQT_RES EQUAL 0)
+                    message(FATAL_ERROR \"windeployqt failed with exit code \${WINDEPLOYQT_RES}\")
+                endif()
             endif()
 
             if(POLICY CMP0207)
@@ -238,6 +239,9 @@ elseif (WIN32)
                 PRE_EXCLUDE_REGEXES \"^api-ms-.*\" \"^ext-ms-.*\"
                 POST_EXCLUDE_REGEXES \".*[Ww][Ii][Nn][Dd][Oo][Ww][Ss][/\\\\\\\\][Ss][Yy][Ss][Tt][Ee][Mm]32[/\\\\\\\\].*\" \".*[Ww][Ii][Nn][Dd][Oo][Ww][Ss][/\\\\\\\\][Ss][Yy][Ss][Ww][Oo][Ww]64[/\\\\\\\\].*\"
             )
+            if(UNRESOLVED_DEPS)
+                message(WARNING \"Unresolved runtime dependencies: \${UNRESOLVED_DEPS}\")
+            endif()
             foreach(DEP \${RESOLVED_DEPS})
                 file(INSTALL DESTINATION \"\${CMAKE_INSTALL_PREFIX}\" TYPE SHARED_LIBRARY FILES \"\${DEP}\")
             endforeach()

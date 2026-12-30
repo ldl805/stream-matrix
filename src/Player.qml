@@ -11,6 +11,10 @@ FocusScope {
     property string color: "black"
     property string cameraTitle: ""
     property bool showDiagnostics: false
+    property real zoomScale: 1.0
+    property real panX: 0
+    property real panY: 0
+    property bool animateZoom: true
 
     property var avOptions: ({})
 
@@ -45,11 +49,6 @@ FocusScope {
             } else {
                 root.reconnectCountdown = 0;
                 countdownTimer.stop();
-            }
-        }
-        function onStatusChanged() {
-            if (qmlAvPlayer.status !== MediaPlayer.Loading && !resetManualRetryTimer.running) {
-                root.manualRetryPending = false;
             }
         }
     }
@@ -112,13 +111,40 @@ FocusScope {
     Rectangle {
         color: root.color
         border.color: "#101010"
+        border.width: 1
         anchors.fill: parent
 
-        VideoOutput {
-            id: videoOutput
+        Item {
+            id: videoContainer
 
-            source: qmlAvPlayer
             anchors.fill: parent
+            anchors.margins: 1
+            clip: root.zoomScale > 1.0 || videoOutput.scale > 1.0 || videoOutput.x !== 0 || videoOutput.y !== 0
+
+            VideoOutput {
+                id: videoOutput
+
+                source: qmlAvPlayer
+                width: parent.width
+                height: parent.height
+                transformOrigin: Item.TopLeft
+                scale: root.zoomScale
+                x: root.panX
+                y: root.panY
+
+                Behavior on scale {
+                    enabled: root.animateZoom
+                    NumberAnimation { duration: 100; easing.type: Easing.OutQuad }
+                }
+                Behavior on x {
+                    enabled: root.animateZoom
+                    NumberAnimation { duration: 100; easing.type: Easing.OutQuad }
+                }
+                Behavior on y {
+                    enabled: root.animateZoom
+                    NumberAnimation { duration: 100; easing.type: Easing.OutQuad }
+                }
+            }
         }
 
         // Center Message (Loading, End of media, etc.)
@@ -136,7 +162,8 @@ FocusScope {
             id: reconnectOverlay
             visible: (qmlAvPlayer.reconnecting || qmlAvPlayer.status === MediaPlayer.InvalidMedia) && !qmlAvPlayer.hasVideo
             anchors.centerIn: parent
-            width: Math.min(parent.width - 16, Math.max(210, reconnectLayout.implicitWidth + 32))
+            clip: true
+            width: Math.max(0, Math.min(parent.width - 16, Math.max(210, Math.max(headerRow.implicitWidth, retryButton.implicitWidth) + 32)))
             height: reconnectLayout.implicitHeight + 20
             radius: 8
             color: "#E61A1D24"
@@ -162,10 +189,11 @@ FocusScope {
                 id: reconnectLayout
                 anchors.centerIn: parent
                 spacing: 8
-                width: parent.width - 24
+                width: Math.max(0, parent.width - 24)
 
                 // Header with Status Icon & Main Title
                 Row {
+                    id: headerRow
                     anchors.horizontalCenter: parent.horizontalCenter
                     spacing: 8
 
@@ -221,7 +249,8 @@ FocusScope {
                 // Interactive "Retry Now" / "Retrying..." Button
                 Rectangle {
                     id: retryButton
-                    width: Math.max(90, retryBtnContent.implicitWidth + 24)
+                    implicitWidth: Math.max(90, retryBtnContent.implicitWidth + 24)
+                    width: implicitWidth
                     height: 26
                     radius: 4
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -291,6 +320,57 @@ FocusScope {
             }
         }
 
+        // Subtle Reconnecting Badge when preserving the last video frame
+        Rectangle {
+            id: reconnectingBadge
+            visible: qmlAvPlayer.reconnecting && qmlAvPlayer.hasVideo
+            anchors.bottom: parent.bottom
+            anchors.right: parent.right
+            anchors.margins: 6
+            height: reconnectingBadgeText.implicitHeight + 6
+            width: Math.min(Math.max(0, parent.width - 12), reconnectingBadgeRow.implicitWidth + 14)
+            radius: 4
+            color: "#CC1A1D24"
+            border.color: qmlAvPlayer.status === MediaPlayer.Loading ? "#388BFD" : "#E3B341"
+            border.width: 1
+
+            Row {
+                id: reconnectingBadgeRow
+                anchors.centerIn: parent
+                spacing: 5
+                width: Math.max(0, parent.width - 12)
+
+                Rectangle {
+                    id: reconnectingDot
+                    width: 6
+                    height: 6
+                    radius: 3
+                    color: qmlAvPlayer.status === MediaPlayer.Loading ? "#58A6FF" : "#F0883E"
+                    anchors.verticalCenter: parent.verticalCenter
+
+                    SequentialAnimation on opacity {
+                        running: reconnectingBadge.visible
+                        loops: Animation.Infinite
+                        NumberAnimation { to: 0.3; duration: 600 }
+                        NumberAnimation { to: 1.0; duration: 600 }
+                    }
+                }
+
+                Text {
+                    id: reconnectingBadgeText
+                    text: qmlAvPlayer.reconnectAttempt > 1
+                          ? qsTr("Reconnecting (%1)...").arg(qmlAvPlayer.reconnectAttempt)
+                          : qsTr("Reconnecting...")
+                    color: qmlAvPlayer.status === MediaPlayer.Loading ? "#79C0FF" : "#F0883E"
+                    font.pointSize: 8
+                    font.bold: true
+                    elide: Text.ElideRight
+                    width: Math.max(0, parent.width - reconnectingDot.width - reconnectingBadgeRow.spacing)
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+        }
+
         // Camera Title Badge (Top-Left)
         Rectangle {
             id: titleBadge
@@ -298,49 +378,80 @@ FocusScope {
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.margins: 6
+            implicitWidth: titleText.implicitWidth + 12
             height: titleText.implicitHeight + 6
-            width: titleText.implicitWidth + 12
+            width: {
+                var available = Math.max(0, parent.width - 12);
+                if (diagnosticsLoader.active) {
+                    var combined = Math.max(0, parent.width - 18);
+                    available = Math.max(combined - Math.min(diagnosticsLoader.contentImplicitWidth, Math.floor(combined * 0.55)),
+                                         Math.floor(combined * 0.45));
+                }
+                return Math.min(available, implicitWidth);
+            }
             radius: 3
             color: "#80000000"
 
             Text {
                 id: titleText
-                anchors.centerIn: parent
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.left: parent.left
+                anchors.leftMargin: 6
+                width: Math.max(0, parent.width - 12)
                 text: root.cameraTitle
                 color: "#EEEEEE"
                 font.pointSize: 9
                 font.bold: true
+                elide: Text.ElideRight
             }
         }
 
-        // Stream Diagnostics HUD (Top-Right / Bottom-Left)
-        Rectangle {
-            id: diagnosticsHud
-            visible: root.showDiagnostics && qmlAvPlayer.hasVideo
+        // Stream Diagnostics HUD (Top-Right, lazily instantiated)
+        Loader {
+            id: diagnosticsLoader
+            active: root.showDiagnostics && qmlAvPlayer.hasVideo
+            readonly property real contentImplicitWidth: item ? item.implicitWidth : 0
             anchors.top: parent.top
             anchors.right: parent.right
             anchors.margins: 6
-            height: diagText.implicitHeight + 6
-            width: diagText.implicitWidth + 12
-            radius: 3
-            color: "#99000000"
-            border.color: "#444444"
-            border.width: 1
+            height: item ? item.implicitHeight : 0
+            width: {
+                var available = Math.max(0, parent.width - 12);
+                if (titleBadge.visible) {
+                    var combined = Math.max(0, parent.width - 18);
+                    available = Math.max(0, combined - Math.min(titleBadge.implicitWidth, Math.floor(combined * 0.45)));
+                }
+                return Math.min(available, contentImplicitWidth);
+            }
 
-            Text {
-                id: diagText
-                anchors.centerIn: parent
-                color: "#00FF66"
-                font.pointSize: 8
-                font.family: "Monospace"
-                text: {
-                    var parts = [];
-                    if (qmlAvPlayer.fps > 0) parts.push(qmlAvPlayer.fps.toFixed(1) + " FPS");
-                    if (qmlAvPlayer.videoResolution) parts.push(qmlAvPlayer.videoResolution);
-                    if (qmlAvPlayer.videoCodec) parts.push(qmlAvPlayer.videoCodec.toUpperCase());
-                    if (qmlAvPlayer.isHWAccelerated) parts.push("[HW]");
-                    if (qmlAvPlayer.bitrate > 0) parts.push(qmlAvPlayer.bitrate + " kbps");
-                    return parts.join(" | ");
+            sourceComponent: Rectangle {
+                id: diagnosticsHud
+                implicitWidth: diagText.implicitWidth + 12
+                implicitHeight: diagText.implicitHeight + 6
+                radius: 3
+                color: "#99000000"
+                border.color: "#444444"
+                border.width: 1
+
+                Text {
+                    id: diagText
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: 6
+                    width: Math.max(0, parent.width - 12)
+                    color: "#00FF66"
+                    font.pointSize: 8
+                    font.family: "Monospace"
+                    elide: Text.ElideRight
+                    text: {
+                        var parts = [];
+                        if (qmlAvPlayer.fps > 0) parts.push(qmlAvPlayer.fps.toFixed(1) + " FPS");
+                        if (qmlAvPlayer.videoResolution) parts.push(qmlAvPlayer.videoResolution);
+                        if (qmlAvPlayer.videoCodec) parts.push(qmlAvPlayer.videoCodec.toUpperCase());
+                        if (qmlAvPlayer.isHWAccelerated) parts.push("[HW]");
+                        if (qmlAvPlayer.bitrate > 0) parts.push(qmlAvPlayer.bitrate + " kbps");
+                        return parts.join(" | ");
+                    }
                 }
             }
         }
@@ -356,6 +467,9 @@ FocusScope {
             }
 
             onStatusChanged: {
+                if (status !== MediaPlayer.Loading && !resetManualRetryTimer.running) {
+                    root.manualRetryPending = false;
+                }
                 switch (status) {
                 case MediaPlayer.NoMedia:
                     message.text = qsTr("No media");

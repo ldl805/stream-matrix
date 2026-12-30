@@ -84,6 +84,9 @@ public:
     QmlAVAudioFrame(const AVFramePtr &avFrame, const std::shared_ptr<QmlAVMediaContextHolder> &context);
     ~QmlAVAudioFrame() override;
 
+    QmlAVAudioFrame(const QmlAVAudioFrame &) = delete;
+    QmlAVAudioFrame &operator=(const QmlAVAudioFrame &) = delete;
+
     bool isValid() const override;
 
     size_t dataSize() const { return m_dataSize - m_dataBegin; }

@@ -37,6 +37,11 @@
   </provides>
 
   <releases>
+    <release version="2.3.0" date="2026-12-29">
+      <description>
+        <p>Major stability, performance, and polish release with 80+ bug fixes and 40+ improvements across the AV/FFmpeg engine, C++ core, QML UI, and Docker/packaging — including off-GUI-thread Pi 5 hardware frame transfers, drag-to-pan while zoomed, rtsps:// support, text-input shortcut fixes, and legacy CCTV_Viewer deduplication.</p>
+      </description>
+    </release>
     <release version="2.2.3" date="2026-12-13">
       <description>
         <p>Improved RTSP auto-reconnect behavior with faster 1.5s initial recovery, randomized jitter, last-frame retention during transient drops, and clean stall timer resets.</p>

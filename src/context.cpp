@@ -1,14 +1,9 @@
 #include <algorithm>
+#include <QCommandLineParser>
+#include <QCoreApplication>
+#include <QDebug>
 #include <QQmlEngine>
 #include "context.h"
-
-Context::~Context()
-{
-    if (m_config) {
-        delete m_config;
-        m_config = nullptr;
-    }
-}
 
 void Context::init()
 {
@@ -18,41 +13,60 @@ void Context::init()
     QCommandLineOption kioskModeOption({{"k", "kiosk"}, tr("Kiosk mode functionality.")});
     QCommandLineOption logOption({{"l", "log"}, tr("Log level [%1...%2].").arg(Config::LogBeginRange).arg(Config::LogEndRange), "level"});
 
-    parseCommandLineOptions({configOption,
-                            presetOption,
-                            fullScreenOption,
-                            kioskModeOption,
-                            logOption});
+    QCommandLineParser parser;
+    parseCommandLineOptions(parser,
+                            {configOption,
+                             presetOption,
+                             fullScreenOption,
+                             kioskModeOption,
+                             logOption});
 
-    if (m_commandLineParser.isSet(configOption)) {
-        m_config = new Config(m_commandLineParser.value(configOption));
+    if (m_config) {
+        delete m_config.data();
+    }
+    QCoreApplication *app = QCoreApplication::instance();
+    if (parser.isSet(configOption)) {
+        m_config = new Config(parser.value(configOption), app);
     } else {
-        m_config = new Config();
+        m_config = new Config(app);
     }
-    QQmlEngine::setObjectOwnership(m_config, QQmlEngine::CppOwnership);
-    if (m_commandLineParser.isSet(presetOption)) {
-        m_config->setCurrentIndex(m_commandLineParser.value(presetOption).toInt());
+    QQmlEngine::setObjectOwnership(m_config.data(), QQmlEngine::CppOwnership);
+    if (parser.isSet(presetOption)) {
+        bool ok = false;
+        const int presetIndex = parser.value(presetOption).toInt(&ok);
+        if (ok) {
+            m_config->setCurrentIndex(presetIndex);
+        } else {
+            qWarning() << "Invalid preset index:" << parser.value(presetOption);
+        }
     }
-    m_config->setFullScreen(m_commandLineParser.isSet(fullScreenOption));
-    m_config->setKioskMode(m_commandLineParser.isSet(kioskModeOption));
-    if (m_commandLineParser.isSet(logOption)) {
-        auto level = std::clamp(m_commandLineParser.value(logOption).toInt(),
-                                static_cast<int>(Config::LogBeginRange),
-                                static_cast<int>(Config::LogEndRange));
-        m_config->setLogLevel(static_cast<Config::LogLevel>(level));
+    m_config->setFullScreen(parser.isSet(fullScreenOption));
+    m_config->setKioskMode(parser.isSet(kioskModeOption));
+    if (parser.isSet(logOption)) {
+        bool ok = false;
+        const int parsedLevel = parser.value(logOption).toInt(&ok);
+        if (ok) {
+            const auto level = std::clamp(parsedLevel,
+                                          static_cast<int>(Config::LogBeginRange),
+                                          static_cast<int>(Config::LogEndRange));
+            m_config->setLogLevel(static_cast<Config::LogLevel>(level));
+        } else {
+            qWarning() << "Invalid log level:" << parser.value(logOption);
+        }
     }
 }
 
- void Context::parseCommandLineOptions(const QList<QCommandLineOption> &options)
+void Context::parseCommandLineOptions(QCommandLineParser &parser,
+                                      const QList<QCommandLineOption> &options)
 {
-    m_commandLineParser.setApplicationDescription(tr("StreamMatrix - high performance viewer and monitor for video streams."));
-    m_commandLineParser.addHelpOption();
-    m_commandLineParser.addVersionOption();
+    parser.setApplicationDescription(tr("StreamMatrix - high performance viewer and monitor for video streams."));
+    parser.addHelpOption();
+    parser.addVersionOption();
 
-    m_commandLineParser.addOptions(options);
+    parser.addOptions(options);
 
     QCoreApplication *app = QCoreApplication::instance();
     if (app) {
-        m_commandLineParser.process(*app);
+        parser.process(*app);
     }
 }

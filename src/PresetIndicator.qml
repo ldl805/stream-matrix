@@ -19,7 +19,7 @@ PageIndicator {
         implicitWidth: 12
         implicitHeight: 12
 
-        opacity: hovered || root.currentIndex === index ? 0.95 : pressed ? 0.7 : 0.45
+        opacity: hovered || root.currentIndex === index ? 1.0 : 0.65
 
         Item {
             scale: parent.hovered ? 1.5 : 1.0
@@ -36,7 +36,9 @@ PageIndicator {
                 id: defaultControl
                 visible: root.carouselState === PresetIndicator.Disabled || root.currentIndex !== index
                 radius: width / 2
-                color: root.palette.dark
+                color: root.currentIndex === index ? "#ffffff" : "#b0ffffff"
+                border.color: "#cc000000"
+                border.width: 1
                 anchors.fill: parent
             }
 

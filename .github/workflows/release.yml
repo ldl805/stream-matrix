@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     name: Build & Package (${{ matrix.arch }})
@@ -31,7 +35,7 @@ jobs:
         DEBIAN_FRONTEND: noninteractive
       run: |
         sudo apt-get update
-        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
           build-essential \
           cmake \
           pkg-config \
@@ -140,8 +144,11 @@ jobs:
       run: |
         cd build
         cpack -G "DEB"
+        shopt -s nullglob
         for f in *.deb; do
-          mv "$f" "${f%_arm64.deb}_debian-${{ matrix.distro }}_arm64.deb"
+          if [[ "$f" == *_arm64.deb ]]; then
+            mv "$f" "${f%_arm64.deb}_debian-${{ matrix.distro }}_arm64.deb"
+          fi
         done
 
     - name: Upload Artifacts
@@ -236,6 +243,17 @@ jobs:
           echo "**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${GITHUB_REF_NAME}" >> release_notes.md
         fi
 
+    - name: Determine prerelease status
+      id: rel
+      run: |
+        if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+          echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          echo "make_latest=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          echo "make_latest=true" >> "$GITHUB_OUTPUT"
+        fi
+
     - name: Create GitHub Release
       uses: softprops/action-gh-release@v2
       with:
@@ -246,4 +264,5 @@ jobs:
           release_packages/*.deb
           release_packages/*.zip
           release_packages/*.exe
-        make_latest: true
+        prerelease: ${{ steps.rel.outputs.prerelease == 'true' }}
+        make_latest: ${{ steps.rel.outputs.make_latest }}

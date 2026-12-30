@@ -120,21 +120,21 @@ Dialog {
                         id: carouselIntervalSpinBox
                         property int valueFactor: 1000
                         enabled: carouselRunningCheckBox.checked
-                        stepSize: 100
+                        stepSize: 500
                         from: stepSize
-                        to: 300 * stepSize
+                        to: 300 * 1000
                         editable: true
 
                         validator: DoubleValidator {
                             decimals: 2
-                            bottom: Math.min(carouselIntervalSpinBox.from, carouselIntervalSpinBox.to)
-                            top:  Math.max(carouselIntervalSpinBox.from, carouselIntervalSpinBox.to)
+                            bottom: Math.min(carouselIntervalSpinBox.from, carouselIntervalSpinBox.to) / carouselIntervalSpinBox.valueFactor
+                            top: Math.max(carouselIntervalSpinBox.from, carouselIntervalSpinBox.to) / carouselIntervalSpinBox.valueFactor
                         }
                         textFromValue: function(value, locale) {
                             return Number(value / valueFactor).toLocaleString(locale, 'f', validator.decimals)
                         }
                         valueFromText: function(text, locale) {
-                            return Number.fromLocaleString(locale, text) * valueFactor
+                            return Math.round(Number.fromLocaleString(locale, text) * valueFactor)
                         }
                     }
                 }

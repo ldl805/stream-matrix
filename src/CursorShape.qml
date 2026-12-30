@@ -56,9 +56,15 @@ MouseArea {
     }
 
     function set(cursorShape) {
-        root.cursorShape = cursorShape;
+        d.hiddenCursor = cursorShape;
+        if (!d.hidden) {
+            root.cursorShape = cursorShape;
+        }
     }
     function reset() {
-        root.cursorShape = Qt.ArrowCursor;
+        d.hiddenCursor = Qt.ArrowCursor;
+        if (!d.hidden) {
+            root.cursorShape = Qt.ArrowCursor;
+        }
     }
 }
