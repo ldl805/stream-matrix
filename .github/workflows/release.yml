@@ -141,6 +141,7 @@ jobs:
       run: ctest --test-dir build --output-on-failure
 
     - name: Package with CPack
+      shell: bash
       run: |
         cd build
         cpack -G "DEB"
