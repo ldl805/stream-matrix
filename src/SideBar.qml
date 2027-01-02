@@ -98,6 +98,11 @@ FocusScope {
         // Items settings
         property string windowDivision
         property string itemsState
+
+        // Update checker 24h cooldown & cached result
+        property double lastUpdateCheck: 0
+        property string cachedUpdateVersion: ""
+        property string cachedUpdateUrl: ""
     }
 
     Item {
@@ -236,6 +241,51 @@ FocusScope {
                             property string availableUpdateUrl: "https://github.com/ldl805/stream-matrix/releases/latest"
                             property var updateXhr: null
                             readonly property string allowedRepoPrefix: "https://github.com/ldl805/stream-matrix/"
+                            readonly property string updateAssetUrl: "https://github.com/ldl805/stream-matrix/releases/latest/download/version.json"
+                            readonly property string updateApiUrl: "https://api.github.com/repos/ldl805/stream-matrix/releases/latest"
+                            readonly property double updateCheckIntervalMs: 24 * 60 * 60 * 1000
+
+                            function applyUpdateData(data) {
+                                if (!data || typeof data.tag_name !== "string") {
+                                    return false;
+                                }
+                                var ver = data.tag_name.replace(/^v/i, "");
+                                var url = (typeof data.html_url === "string" && data.html_url.indexOf(headerVersionFrame.allowedRepoPrefix) === 0)
+                                    ? data.html_url
+                                    : (headerVersionFrame.allowedRepoPrefix + "releases/latest");
+                                sideBarSettings.lastUpdateCheck = Date.now();
+                                sideBarSettings.cachedUpdateVersion = ver;
+                                sideBarSettings.cachedUpdateUrl = url;
+                                if (headerVersionFrame.isNewerVersion(data.tag_name, Qt.application.version)) {
+                                    headerVersionFrame.availableUpdate = ver;
+                                    headerVersionFrame.availableUpdateUrl = url;
+                                } else {
+                                    headerVersionFrame.availableUpdate = "";
+                                }
+                                return true;
+                            }
+
+                            function fetchUpdate(url, fallbackUrl) {
+                                var xhr = new XMLHttpRequest();
+                                headerVersionFrame.updateXhr = xhr;
+                                xhr.open("GET", url);
+                                xhr.setRequestHeader("Accept", "application/json");
+                                xhr.onreadystatechange = function() {
+                                    if (xhr.readyState === XMLHttpRequest.DONE) {
+                                        headerVersionFrame.updateXhr = null;
+                                        var ok = false;
+                                        if (xhr.status === 200) {
+                                            try {
+                                                ok = headerVersionFrame.applyUpdateData(JSON.parse(xhr.responseText));
+                                            } catch (e) {}
+                                        }
+                                        if (!ok && fallbackUrl) {
+                                            headerVersionFrame.fetchUpdate(fallbackUrl, "");
+                                        }
+                                    }
+                                };
+                                xhr.send();
+                            }
 
                             function escapeHtml(s) {
                                 return String(s)
@@ -275,29 +325,19 @@ FocusScope {
                                 running: true
                                 repeat: false
                                 onTriggered: {
-                                    var xhr = new XMLHttpRequest();
-                                    headerVersionFrame.updateXhr = xhr;
-                                    xhr.open("GET", "https://api.github.com/repos/ldl805/stream-matrix/releases/latest");
-                                    xhr.setRequestHeader("Accept", "application/vnd.github+json");
-                                    xhr.onreadystatechange = function() {
-                                        if (xhr.readyState === XMLHttpRequest.DONE) {
-                                            headerVersionFrame.updateXhr = null;
-                                            if (xhr.status === 200) {
-                                                try {
-                                                    var data = JSON.parse(xhr.responseText);
-                                                    if (data && typeof data.tag_name === "string" && headerVersionFrame.isNewerVersion(data.tag_name, Qt.application.version)) {
-                                                        headerVersionFrame.availableUpdate = data.tag_name.replace(/^v/i, "");
-                                                        if (typeof data.html_url === "string" && data.html_url.indexOf(headerVersionFrame.allowedRepoPrefix) === 0) {
-                                                            headerVersionFrame.availableUpdateUrl = data.html_url;
-                                                        } else {
-                                                            headerVersionFrame.availableUpdateUrl = headerVersionFrame.allowedRepoPrefix + "releases/latest";
-                                                        }
-                                                    }
-                                                } catch (e) {}
-                                            }
+                                    if (sideBarSettings.cachedUpdateVersion !== "" && headerVersionFrame.isNewerVersion(sideBarSettings.cachedUpdateVersion, Qt.application.version)) {
+                                        headerVersionFrame.availableUpdate = sideBarSettings.cachedUpdateVersion;
+                                        if (sideBarSettings.cachedUpdateUrl.indexOf(headerVersionFrame.allowedRepoPrefix) === 0) {
+                                            headerVersionFrame.availableUpdateUrl = sideBarSettings.cachedUpdateUrl;
+                                        } else {
+                                            headerVersionFrame.availableUpdateUrl = headerVersionFrame.allowedRepoPrefix + "releases/latest";
                                         }
-                                    };
-                                    xhr.send();
+                                    }
+                                    var now = Date.now();
+                                    if (sideBarSettings.lastUpdateCheck > 0 && now >= sideBarSettings.lastUpdateCheck && (now - sideBarSettings.lastUpdateCheck) < headerVersionFrame.updateCheckIntervalMs) {
+                                        return;
+                                    }
+                                    headerVersionFrame.fetchUpdate(headerVersionFrame.updateAssetUrl, headerVersionFrame.updateApiUrl);
                                 }
                             }
 

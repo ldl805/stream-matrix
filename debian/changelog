@@ -1,3 +1,12 @@
+stream-matrix (2.3.1-1) unstable; urgency=medium
+
+  * Throttled background update checks to once every 24 hours with local
+    result caching across restarts.
+  * Switched update checks to a lightweight version.json release manifest
+    (with GitHub REST API fallback) to avoid unauthenticated API rate limits.
+
+ -- ldl805 <liedel@gmail.com>  Fri, 01 Jan 2027 21:10:00 -0500
+
 stream-matrix (2.3.0-1) unstable; urgency=medium
 
   * Comprehensive stability, performance, UI, and packaging release with 80+

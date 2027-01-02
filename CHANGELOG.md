@@ -4,6 +4,14 @@ All notable changes to **StreamMatrix** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.1] - 2027-01-01
+
+> **Release Summary:** More reliable, lower-overhead background update checks with 24-hour local caching and static release manifest lookups.
+
+### Changed
+- **24-Hour Update Check Cooldown & Caching**: Throttled startup update checks to at most once every 24 hours and cached the latest available version locally in settings, eliminating redundant network requests on repeated restarts while still displaying update notifications immediately.
+- **Rate-Limit-Free Update Manifest**: Switched the update checker to fetch a lightweight `version.json` release asset (with automatic fallback to the GitHub REST API), avoiding GitHub's 60 req/hr unauthenticated API rate limit on shared networks and NAT gateways.
+
 ## [2.3.0] - 2026-12-29
 
 > **Release Summary:** Comprehensive stability, Raspberry Pi / ARM64 performance, UI polish, and Docker/packaging hardening release — delivering **80+ bug fixes** and **40+ performance, UX, and infrastructure improvements** across the AV/FFmpeg engine, C++ core, QML UI, and release pipelines.
@@ -277,6 +285,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **User-Isolated Lockfile**: Upgraded `SingleApplication` lockfile path from static `/tmp` to `$XDG_RUNTIME_DIR` with UID hashing for multi-user safety.
 - **Clean Default Configuration**: Removed legacy third-party demo streams and pre-configured low-latency RTSP defaults.
 
+[2.3.1]: https://github.com/ldl805/stream-matrix/compare/v2.3.0...v2.3.1
 [2.3.0]: https://github.com/ldl805/stream-matrix/compare/v2.2.3...v2.3.0
 [2.2.3]: https://github.com/ldl805/stream-matrix/compare/v2.2.2...v2.2.3
 [2.2.2]: https://github.com/ldl805/stream-matrix/compare/v2.2.1...v2.2.2

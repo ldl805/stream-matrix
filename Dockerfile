@@ -37,7 +37,7 @@ RUN cmake -B /build -S /src \
 
 FROM debian:bookworm-slim AS runtime
 
-ARG VERSION=2.3.0
+ARG VERSION=2.3.1
 
 LABEL org.opencontainers.image.title="StreamMatrix" \
       org.opencontainers.image.description="High-performance, low-latency video matrix application for monitoring multiple live RTSP, RTMP, HTTP, and local video feeds." \

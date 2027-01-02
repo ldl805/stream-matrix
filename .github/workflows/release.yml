@@ -255,6 +255,11 @@ jobs:
           echo "make_latest=true" >> "$GITHUB_OUTPUT"
         fi
 
+    - name: Generate version.json
+      run: |
+        printf '{"tag_name":"%s","html_url":"https://github.com/%s/releases/tag/%s"}\n' \
+          "${GITHUB_REF_NAME}" "${GITHUB_REPOSITORY}" "${GITHUB_REF_NAME}" > release_packages/version.json
+
     - name: Create GitHub Release
       uses: softprops/action-gh-release@v2
       with:
@@ -265,5 +270,6 @@ jobs:
           release_packages/*.deb
           release_packages/*.zip
           release_packages/*.exe
+          release_packages/version.json
         prerelease: ${{ steps.rel.outputs.prerelease == 'true' }}
         make_latest: ${{ steps.rel.outputs.make_latest }}

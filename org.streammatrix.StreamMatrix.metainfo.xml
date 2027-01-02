@@ -37,6 +37,11 @@
   </provides>
 
   <releases>
+    <release version="2.3.1" date="2027-01-01">
+      <description>
+        <p>Improved background update checks with a 24-hour local cache/cooldown and a lightweight static release manifest (with API fallback) to avoid GitHub API rate limits on shared networks.</p>
+      </description>
+    </release>
     <release version="2.3.0" date="2026-12-29">
       <description>
         <p>Major stability, performance, and polish release with 80+ bug fixes and 40+ improvements across the AV/FFmpeg engine, C++ core, QML UI, and Docker/packaging — including off-GUI-thread Pi 5 hardware frame transfers, drag-to-pan while zoomed, rtsps:// support, text-input shortcut fixes, and legacy CCTV_Viewer deduplication.</p>

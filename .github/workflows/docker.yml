@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version to tag (e.g. 2.3.0)'
+        description: 'Release version to tag (e.g. 2.3.1)'
         required: true
-        default: '2.3.0'
+        default: '2.3.1'
         type: string
 
 permissions:
